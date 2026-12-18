@@ -86,6 +86,11 @@ describe("WebSocket reverse proxy", () => {
 		expect(isWebSocketHandshakeRejection("WebSocket connection failed: Expected 101 status code")).toBe(true);
 		expect(isWebSocketHandshakeRejection("Unable to connect to WebSocket origin 10.0.0.2:8096")).toBe(false);
 		expect(isWebSocketHandshakeRejection("WebSocket origin handshake timed out after 5000 ms")).toBe(false);
+		for (const detail of ["Missing client protocol", "Mismatch client protocol", "Mismatch websocket accept header", "Missing upgrade header"]) {
+			expect(isWebSocketHandshakeRejection(`WebSocket connection to 'ws://10.0.0.2:8096/' failed: ${detail}`)).toBe(true);
+		}
+		expect(isWebSocketHandshakeRejection("WebSocket connection to 'ws://10.0.0.2:8096/' failed: Failed to connect")).toBe(false);
+		expect(isWebSocketHandshakeRejection("WebSocket connection to 'ws://10.0.0.2:8096/' failed: Invalid response")).toBe(false);
 	});
 
 	test("parses and preserves offered subprotocol order", () => {

@@ -170,3 +170,34 @@ describe("proxied responses outlive the listener timeout", () => {
 		expect(text.split("\n").filter(Boolean)).toHaveLength(11);
 	}, 15_000);
 });
+
+describe("client disconnects during a buffered upload", () => {
+	test("reports an incomplete body instead of an origin failure", async () => {
+		const { connect } = await import("node:net");
+		let settle: (value: unknown) => void = () => {};
+		const outcome = new Promise((resolve) => (settle = resolve));
+		const server = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				try {
+					await readBodyWithinDeadline(request, 100, null);
+					settle("completed");
+				} catch (error) {
+					settle(error);
+				}
+				return new Response("ok");
+			},
+		});
+		try {
+			const socket = connect(server.port!, "127.0.0.1", () => {
+				socket.write(`POST / HTTP/1.1\r\nHost: upload.test\r\nContent-Length: 100\r\n\r\n${"x".repeat(40)}`);
+				setTimeout(() => socket.destroy(), 100);
+			});
+			const error = await outcome;
+			expect(error).toBeInstanceOf(RequestBodyIncompleteError);
+			expect((error as RequestBodyIncompleteError).receivedBytes).toBe(40);
+		} finally {
+			server.stop(true);
+		}
+	});
+});

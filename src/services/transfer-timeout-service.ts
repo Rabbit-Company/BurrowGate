@@ -76,7 +76,14 @@ export async function readBodyWithinDeadline(request: Request, expectedBytes: nu
 		for (;;) {
 			const reading = reader.read();
 			reading.catch(() => {});
-			const { done, value } = await Promise.race([reading, timedOut]);
+			let chunk: Awaited<typeof reading>;
+			try {
+				chunk = await Promise.race([reading, timedOut]);
+			} catch (error) {
+				if (!expired && request.signal.aborted) throw new RequestBodyIncompleteError(expectedBytes, total);
+				throw error;
+			}
+			const { done, value } = chunk;
 			if (expired) throw new RequestBodyTimeoutError();
 			if (done) break;
 			chunks.push(value);

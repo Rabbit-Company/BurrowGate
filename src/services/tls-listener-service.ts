@@ -52,6 +52,7 @@ export class TlsListenerManager {
 	}
 
 	private async dispatch(request: Request, server: WebSocketUpgradeServer, transport: RequestTransport): Promise<Response | undefined> {
+		if (!URL.canParse(request.url)) return new Response("Bad Request", { status: 400 });
 		const control = connectionControlFor(request, server);
 		const ingress = transport === "https" ? this.httpsIngress : this.httpIngress;
 		if (ingress) {

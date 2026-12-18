@@ -4,7 +4,7 @@ import { cookieCanBeIssuedForRequest, insecureCookieConfigurationMessage } from 
 import { repository } from "../db/repository.ts";
 import { currentStep, verifyFlow } from "../services/challenge-service.ts";
 import { challengePageCsp, renderChallengePage } from "../services/challenge-page-service.ts";
-import { htmlResponse, jsonResponse } from "../utils/http.ts";
+import { htmlResponse, jsonResponse, readJsonObject } from "../utils/http.ts";
 
 export function registerChallengeRoutes(app: Web<any>): void {
 	app.get("/_burrowgate/api/challenge/state", async (ctx) => {
@@ -42,14 +42,11 @@ export function registerChallengeRoutes(app: Web<any>): void {
 		if (!cookieCanBeIssuedForRequest(ctx.req)) {
 			return jsonResponse({ reason: insecureCookieConfigurationMessage() }, 409);
 		}
-		let body: { flowId?: string; answer?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ reason: "Invalid JSON" }, 400);
-		}
-		if (!body.flowId) return jsonResponse({ reason: "Missing flowId" }, 400);
-		const result = await verifyFlow(ctx.req, body.flowId, body.answer);
+		const body = await readJsonObject(ctx.req);
+		if (!body) return jsonResponse({ reason: "Invalid JSON" }, 400);
+		const { flowId, answer } = body;
+		if (typeof flowId !== "string" || !flowId) return jsonResponse({ reason: "Missing flowId" }, 400);
+		const result = await verifyFlow(ctx.req, flowId, answer);
 		const headers = result.cookie ? { "set-cookie": result.cookie } : undefined;
 		return jsonResponse(
 			{ done: result.done, redirect: result.redirect, next: Boolean(result.next), reason: result.reason },

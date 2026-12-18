@@ -27,6 +27,59 @@ export function jsonResponse(data: unknown, status = 200, headers?: HeadersInit)
 	return new Response(JSON.stringify(data), { status, headers: resultHeaders });
 }
 
+const SMALL_BODY_LIMIT_BYTES = 65_536;
+
+async function readSmallBody(request: Request, maxBytes: number): Promise<Uint8Array | null> {
+	const declared = Number(request.headers.get("content-length") ?? 0);
+	if (!Number.isFinite(declared) || declared > maxBytes) return null;
+	if (!request.body) return new Uint8Array(0);
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				void reader.cancel().catch(() => {});
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch {
+		return null;
+	}
+	const body = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		body.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return body;
+}
+
+export async function readFormData(request: Request, maxBytes = SMALL_BODY_LIMIT_BYTES): Promise<Awaited<ReturnType<Request["formData"]>> | null> {
+	const body = await readSmallBody(request, maxBytes);
+	if (!body) return null;
+	try {
+		return await new Response(body, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
+	} catch {
+		return null;
+	}
+}
+
+export async function readJsonObject(request: Request, maxBytes = SMALL_BODY_LIMIT_BYTES): Promise<Record<string, unknown> | null> {
+	const body = await readSmallBody(request, maxBytes);
+	if (!body) return null;
+	try {
+		const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
+}
+
 export const DEFAULT_CSP =
 	"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 

@@ -138,7 +138,9 @@ class WebSocketOriginConnectionError extends Error {
 }
 
 export function isWebSocketHandshakeRejection(message: string): boolean {
-	return /expected\s+101\s+status\s+code/i.test(message);
+	return /expected\s+101\s+status\s+code|(?:missing|mismatch)\s+(?:client\s+protocol|websocket\s+accept\s+header|upgrade\s+header|connection\s+header)/i.test(
+		message,
+	);
 }
 
 function isWebSocketOriginTransportFailure(error: unknown): boolean {
@@ -833,7 +835,8 @@ export async function handleWebSocketUpgrade(
 			originId: selectedOrigin.id,
 			latencyMs: Math.round(performance.now() - started),
 		});
-		Logger.error("WebSocket proxy request failed", {
+		const level = error instanceof WebSocketOriginConnectionError && error.failureKind !== "transport" ? "warn" : "error";
+		Logger[level]("WebSocket proxy request failed", {
 			error,
 			requestId: eventBase.requestId,
 			siteId: site.id,

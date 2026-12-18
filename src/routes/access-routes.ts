@@ -31,7 +31,17 @@ import { enrollmentUri, generateSecret, qrSvg, verifyCode as verifyTotpCode } fr
 import type { AccessSessionRecord, AccessUserRecord, SiteRecord } from "../types.ts";
 import { accessLoginPage, accessTwoFactorEnrollPage, accessTwoFactorVerifyPage } from "../ui/access-login-page.ts";
 import { randomId, sha256Hex } from "../utils/crypto.ts";
-import { appendSetCookies, htmlResponse, jsonResponse, normalizeHost, requestHost, safeReturnPath, sameOriginRequest } from "../utils/http.ts";
+import {
+	appendSetCookies,
+	htmlResponse,
+	jsonResponse,
+	normalizeHost,
+	readFormData,
+	readJsonObject,
+	requestHost,
+	safeReturnPath,
+	sameOriginRequest,
+} from "../utils/http.ts";
 import { buildAuthenticationOptions, buildRegistrationOptions, verifyAuthentication, verifyRegistration } from "../services/webauthn-service.ts";
 
 function loginPath(returnPath: string): string {
@@ -169,7 +179,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 
 	app.post("/_burrowgate/access/login", async (ctx) => {
 		const started = performance.now();
-		const form = await ctx.req.formData();
+		const form = await readFormData(ctx.req);
+		if (!form) return htmlResponse("Invalid form submission.", 400);
 		const returnPath = safeReturnPath(String(form.get("return") ?? "/"));
 		const site = ctx.state?.site ?? (await resolveSiteForHost(normalizeHost(requestHost(ctx.req))));
 		if (!site) return htmlResponse("No BurrowGate site is configured for this host.", 421);
@@ -298,7 +309,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const site = ctx.state?.site ?? (await resolveSiteForHost(normalizeHost(requestHost(ctx.req))));
 		if (!site) return jsonResponse({ error: "invalid_request", error_description: "No BurrowGate site is configured for this host." }, 421);
 		try {
-			const form = await ctx.req.formData();
+			const form = await readFormData(ctx.req);
+			if (!form) return jsonResponse({ error: "invalid_request", error_description: "A form body is required" }, 400);
 			const logoutToken = String(form.get("logout_token") ?? "");
 			if (!logoutToken) return jsonResponse({ error: "invalid_request", error_description: "logout_token is required" }, 400);
 			await handleAccessBackchannelLogout(site.id, logoutToken);
@@ -323,7 +335,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 	});
 
 	app.post("/_burrowgate/access/login/enroll", async (ctx) => {
-		const form = await ctx.req.formData();
+		const form = await readFormData(ctx.req);
+		if (!form) return htmlResponse("Invalid form submission.", 400);
 		const returnPath = safeReturnPath(String(form.get("return") ?? "/"));
 		if (!sameOriginRequest(ctx.req)) return htmlResponse("Request validation failed.", 403);
 		const resolved = await resolvePendingAccessTwoFactor(ctx, "enroll");
@@ -360,7 +373,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 	});
 
 	app.post("/_burrowgate/access/login/verify", async (ctx) => {
-		const form = await ctx.req.formData();
+		const form = await readFormData(ctx.req);
+		if (!form) return htmlResponse("Invalid form submission.", 400);
 		const returnPath = safeReturnPath(String(form.get("return") ?? "/"));
 		if (!sameOriginRequest(ctx.req)) return htmlResponse("Request validation failed.", 403);
 		const resolved = await resolvePendingAccessTwoFactor(ctx, "verify");
@@ -418,12 +432,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const resolved = await resolvePendingAccessTwoFactor(ctx, "enroll");
 		if (!resolved?.webauthnChallenge) return jsonResponse({ error: "No pending enrollment" }, 428);
 		const { site, session, user, webauthnChallenge } = resolved;
-		let body: { response?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { response?: unknown } | null;
+		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const { rpID, origin } = webauthnRelyingParty(ctx.req);
 		let verified;
 		try {
@@ -492,12 +502,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const { site, session, user, webauthnChallenge } = resolved;
 		const retryAfterSeconds = accessTwoFactorRetryAfterSeconds(session.id);
 		if (retryAfterSeconds > 0) return jsonResponse({ error: "Too many failed attempts" }, 429, { "retry-after": String(retryAfterSeconds) });
-		let body: { response?: { id?: unknown } };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { response?: { id?: unknown } } | null;
+		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const credentialIdHash = await sha256Hex(String(body.response?.id ?? ""));
 		const credential = await repository.accessWebauthnCredentialByHashForSite(credentialIdHash, site.id);
 		if (!credential || credential.user_id !== user.id) {
@@ -552,12 +558,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const session = await findAccessSession(ctx.req, site, ip);
 		if (!session)
 			return appendSetCookies(jsonResponse({ authenticated: false, error: "Complete browser verification first" }, 428), clearAccessIdentityCookies(ctx.req));
-		let body: { username?: unknown; password?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ authenticated: false, error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { username?: unknown; password?: unknown } | null;
+		if (!body) return jsonResponse({ authenticated: false, error: "Invalid JSON" }, 400);
 		const result = await authenticateAccessUser(site.id, ip, body.username, body.password);
 		if (!result.user) {
 			await recordEvent({
@@ -620,12 +622,7 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const resolved = await resolvePendingAccessTwoFactor(ctx, "enroll");
 		if (!resolved) return jsonResponse({ authenticated: false, error: "No pending enrollment" }, 428);
 		const { site, session, user } = resolved;
-		let body: { code?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			body = {};
-		}
+		const body: { code?: unknown } = (await readJsonObject(ctx.req)) ?? {};
 		let secret = resolved.tentativeSecret;
 		if (!secret) {
 			secret = generateSecret();
@@ -663,12 +660,8 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const retryAfterSeconds = accessTwoFactorRetryAfterSeconds(session.id);
 		if (retryAfterSeconds > 0)
 			return jsonResponse({ authenticated: false, error: "Too many failed attempts" }, 429, { "retry-after": String(retryAfterSeconds) });
-		let body: { code?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { code?: unknown } | null;
+		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const secret = user.totp_secret_encrypted ? await decryptAccessTotpSecret(user) : null;
 		const code = String(body.code ?? "");
 		if (!secret || !(await verifyTotpCode(secret, code))) {

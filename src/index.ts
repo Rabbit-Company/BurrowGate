@@ -265,7 +265,7 @@ app.onError((error, ctx) => {
 		error,
 		requestId: resolveRequestId(request),
 		method: request.method,
-		path: new URL(request.url).pathname,
+		path: URL.canParse(request.url) ? new URL(request.url).pathname : request.url.slice(0, 256),
 		ip: getClientIp(ctx) ?? "unknown",
 	});
 	return jsonResponse({ error: "BurrowGate internal error" }, 500);
@@ -866,7 +866,8 @@ async function gateway(ctx: any): Promise<Response> {
 				firstError instanceof RequestBodyTooLargeError ||
 				firstError instanceof RequestInputRejectedError ||
 				firstError instanceof RequestBodyTimeoutError ||
-				firstError instanceof RequestBodyIncompleteError
+				firstError instanceof RequestBodyIncompleteError ||
+				request.signal.aborted
 			)
 				throw firstError;
 			const failedOrigin = selectedOrigin;
@@ -1028,7 +1029,8 @@ async function gateway(ctx: any): Promise<Response> {
 				reason: error.violation.message,
 			});
 		}
-		loadBalancer.reportPassiveFailure(selectedOrigin.id);
+		const clientClosed = request.signal.aborted;
+		if (!clientClosed) loadBalancer.reportPassiveFailure(selectedOrigin.id);
 		await recordEvent({
 			...eventBase,
 			sessionId: session?.id ?? null,
@@ -1041,7 +1043,7 @@ async function gateway(ctx: any): Promise<Response> {
 			requestHeaders: capturedErrorRequestHeaders?.json ?? null,
 			requestHeadersTruncated: capturedErrorRequestHeaders?.truncated ?? null,
 		});
-		Logger.error("Origin proxy request failed", {
+		Logger[clientClosed ? "warn" : "error"](clientClosed ? "Client closed the connection before the origin request completed" : "Origin proxy request failed", {
 			error,
 			requestId: eventBase.requestId,
 			siteId: site.id,

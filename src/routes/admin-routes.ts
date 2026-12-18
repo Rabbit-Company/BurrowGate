@@ -106,7 +106,7 @@ import type { DefaultNetworkAction, IpRuleAction, SiteRecord } from "../types.ts
 import { adminPage, loginPage, totpRecoveryCodesPage, twoFactorEnrollPage, twoFactorVerifyPage } from "../ui/admin-page.ts";
 import { serializeCookie } from "../utils/cookies.ts";
 import { randomId, sha256Hex } from "../utils/crypto.ts";
-import { appendSetCookies, htmlResponse, jsonResponse, requestHost, sameOriginRequest } from "../utils/http.ts";
+import { appendSetCookies, htmlResponse, jsonResponse, readFormData, readJsonObject, requestHost, sameOriginRequest } from "../utils/http.ts";
 import { blockSiteBandwidth, flushBandwidthMetrics, resumeSiteBandwidth } from "../services/bandwidth-service.ts";
 import { blockSiteEvents, resumeSiteEvents } from "../services/event-service.ts";
 import { updateCheckManager } from "../services/update-check-service.ts";
@@ -378,7 +378,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 	);
 
 	app.post("/_burrowgate/admin/login", async (ctx) => {
-		const form = await ctx.req.formData();
+		const form = await readFormData(ctx.req);
+		if (!form) return htmlResponse("Invalid form submission.", 400);
 		const username = String(form.get("username") ?? "");
 		const password = String(form.get("password") ?? "");
 		const ip = getClientIp(ctx) ?? "unknown";
@@ -470,7 +471,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!pending || !secret) return Response.redirect(loginUrl, 302);
 		const user = await repository.adminUserById(pending.entry.userId);
 		if (!user) return Response.redirect(loginUrl, 302);
-		const form = await ctx.req.formData();
+		const form = await readFormData(ctx.req);
+		if (!form) return htmlResponse("Invalid form submission.", 400);
 		const code = String(form.get("code") ?? "");
 		const uri = enrollmentUri(user.username, secret);
 		if (!(await verifyTotpCode(secret, code))) {
@@ -524,12 +526,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!pending?.entry.webauthnChallenge) return jsonResponse({ error: "No pending enrollment" }, 428);
 		const user = await repository.adminUserById(pending.entry.userId);
 		if (!user) return jsonResponse({ error: "No pending enrollment" }, 428);
-		let body: { response?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { response?: unknown } | null;
+		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const { rpID, origin } = webauthnRelyingParty(ctx.req);
 		let verified;
 		try {
@@ -602,7 +600,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 			});
 			return htmlResponse(twoFactorVerifyPage(methods, "Too many failed attempts. Try again later."), 429);
 		}
-		const form = await ctx.req.formData();
+		const form = await readFormData(ctx.req);
+		if (!form) return htmlResponse("Invalid form submission.", 400);
 		const code = String(form.get("code") ?? "").trim();
 		const recoveryCodeInput = form.get("recoveryCode");
 		let valid = false;
@@ -667,12 +666,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 			});
 			return jsonResponse({ error: "Too many failed attempts" }, 429, { "retry-after": String(retryAfterSeconds) });
 		}
-		let body: { response?: { id?: unknown } };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { response?: { id?: unknown } } | null;
+		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const credentialIdHash = await sha256Hex(String(body.response?.id ?? ""));
 		const credential = await repository.adminWebauthnCredentialByHash(credentialIdHash);
 		if (!credential || credential.user_id !== user.id) {
@@ -713,7 +708,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 
 	app.post("/_burrowgate/admin/sso/backchannel-logout", async (ctx) => {
 		try {
-			const form = await ctx.req.formData();
+			const form = await readFormData(ctx.req);
+			if (!form) return jsonResponse({ error: "invalid_request", error_description: "A form body is required" }, 400);
 			const logoutToken = String(form.get("logout_token") ?? "");
 			if (!logoutToken) return jsonResponse({ error: "invalid_request", error_description: "logout_token is required" }, 400);
 			await handleAdminBackchannelLogout(logoutToken);
@@ -3757,12 +3753,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const csrf = mutationGuard(ctx.req);
 		if (csrf) return csrf;
 		const { user } = guarded;
-		let body: { response?: unknown; nickname?: unknown; challengeToken?: unknown };
-		try {
-			body = (await ctx.req.json()) as any;
-		} catch {
-			return jsonResponse({ error: "Invalid JSON" }, 400);
-		}
+		const body = (await readJsonObject(ctx.req)) as { response?: unknown; nickname?: unknown; challengeToken?: unknown } | null;
+		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const challenge = consumeSelfServiceWebauthnChallenge(String(body.challengeToken ?? ""), user.id);
 		if (!challenge) return jsonResponse({ error: "Registration challenge expired, try again" }, 428);
 		const { rpID, origin } = webauthnRelyingParty(ctx.req);
