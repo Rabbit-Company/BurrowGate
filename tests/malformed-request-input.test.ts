@@ -48,10 +48,18 @@ describe("form endpoints reject bodies that cannot be decoded as forms", () => {
 describe("listener rejects requests whose URL cannot be parsed", () => {
 	for (const url of ["/", "http://gate.test:99999/", "http://xn--rvarspaket.gate.test/"]) {
 		test(`answers 400 for ${url}`, async () => {
-			const manager = new TlsListenerManager({} as any, {});
-			const request = { url, headers: new Headers() } as unknown as Request;
-			const response = await (manager as any).dispatch(request, {}, "http");
-			expect(response.status).toBe(400);
+			const manager = new TlsListenerManager({} as any, {
+				serve() {
+					throw new Error("this test never starts a listener");
+				},
+			});
+			try {
+				const request = { url, headers: new Headers() } as unknown as Request;
+				const response = await (manager as any).dispatch(request, {}, "http");
+				expect(response.status).toBe(400);
+			} finally {
+				await manager.stop();
+			}
 		});
 	}
 });
