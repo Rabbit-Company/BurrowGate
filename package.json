@@ -1,6 +1,6 @@
 {
 	"name": "burrowgate",
-	"version": "1.54.1",
+	"version": "1.54.2",
 	"private": true,
 	"type": "module",
 	"description": "Self-hosted reverse proxy with route policies, GeoIP, rate limiting, managed WAF, browser challenges, TLS termination, and traffic monitoring.",
@@ -21,8 +21,8 @@
 		"@rabbit-company/openmetrics-client": "2.0.1",
 		"@rabbit-company/qrcode": "^1.3.0",
 		"@rabbit-company/totp": "^1.0.1",
-		"@rabbit-company/web": "^0.22.1",
-		"@rabbit-company/web-middleware": "^0.22.1",
+		"@rabbit-company/web": "^0.22.2",
+		"@rabbit-company/web-middleware": "^0.22.2",
 		"@simplewebauthn/server": "^14.2.1",
 		"acme-client": "5.4.0",
 		"chart.js": "4.6.3",
