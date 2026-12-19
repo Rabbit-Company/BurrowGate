@@ -18,6 +18,12 @@ bun bench/run-all.ts --repeat 10 http      # flags combine with filters and each
 bun bench/01-http-serve.bench.ts           # a single suite directly, 1 run, no flags
 ```
 
+For a direct comparison of ordinary `fetch()` and `Bun.FetchSession`, run
+`bun bench/fetch-session-compare.bench.ts`. Add `--mtls-only` to run only the
+client-certificate cases. This standalone experiment uses a local origin and
+prints paired results; it is not included in `run-all.ts` or the cross-version
+report.
+
 Each suite prints its own table and, on completion, writes one JSON file per
 suite to `bench/results/`, named:
 

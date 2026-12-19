@@ -112,8 +112,8 @@ describe("tapBodyForCapture", () => {
 		let filler = "";
 		let seed = 7;
 		for (let i = 0; i < 200_000; i++) {
-			seed = (seed * 1_103_515_245 + 12_345) & 0x7fffffff;
-			filler += (seed % 36).toString(36);
+			seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff;
+			filler += ((seed >>> 16) % 36).toString(36);
 		}
 		const compressed = Bun.gzipSync(new TextEncoder().encode(filler));
 		expect(compressed.byteLength).toBeGreaterThan(8_000);

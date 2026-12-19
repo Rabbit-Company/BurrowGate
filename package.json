@@ -1,6 +1,6 @@
 {
 	"name": "burrowgate",
-	"version": "1.54.2",
+	"version": "1.54.3",
 	"private": true,
 	"type": "module",
 	"description": "Self-hosted reverse proxy with route policies, GeoIP, rate limiting, managed WAF, browser challenges, TLS termination, and traffic monitoring.",
@@ -9,11 +9,11 @@
 		"dev": "bun --watch src/index.ts",
 		"start": "bun src/index.ts",
 		"test": "bun test",
-		"typecheck": "bunx tsc --noEmit",
+		"typecheck": "bun check",
 		"origin": "bun examples/origin.ts",
 		"example:cross-site-auth": "bun run build:auth-sdk && bun --env-file=examples/cross-site-auth/.env examples/cross-site-auth/start.ts",
 		"build:map": "bun scripts/build-map-assets.ts",
-		"build:auth-sdk": "bunx tsc -p packages/burrowgate-auth/tsconfig.json",
+		"build:auth-sdk": "bun run --cwd packages/burrowgate-auth build",
 		"bench": "bun bench/run-all.ts --repeat 15 --duration 3000",
 		"bench:compare": "bun bench/compare.ts"
 	},
@@ -30,10 +30,9 @@
 		"maxmind": "5.1.1"
 	},
 	"devDependencies": {
-		"@types/bun": "^1.4.5",
-		"typescript": "^7.1.2"
+		"@types/bun": "^1.5.0"
 	},
 	"engines": {
-		"bun": ">=1.4.1"
+		"bun": ">=1.5.0"
 	}
 }

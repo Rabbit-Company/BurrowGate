@@ -39,7 +39,7 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "tsc -p tsconfig.json",
+		"build": "bun build ./src/mod.ts --outdir dist --dts --sourcemap=linked && rm -f dist/mod.aot.ts dist/mod.d.ts.map",
 		"test": "bun test",
 		"prepublishOnly": "npm run build"
 	},
