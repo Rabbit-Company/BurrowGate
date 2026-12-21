@@ -55,6 +55,7 @@ BurrowGate is a self-hosted reverse proxy and access gateway built with Bun. It 
 - Customizable HTML challenge pages, per challenge type as well as per site - each provider ships its own tailored default with documented `data-*` hooks so controls (like Snake's arrow keys) can be restyled or remapped without forking the whole page. Snake/Slider/Trace's canvas colors and Slider's piece shape are editable too, every visitor-facing string is translatable per challenge, and a per-provider Content-Security-Policy editor lets a custom page load its own images/scripts/fonts
 - Prometheus and OpenTelemetry Collector export through an OpenMetrics endpoint
 - In-dashboard update notifications, checking GitHub Releases hourly for a newer stable version
+- [Site migration](docs/SITE_MIGRATION.md) between BurrowGate instances: move sites with their certificates, rules, secrets and traffic history, encrypted end to end for the receiving instance, confirmed with a password and second factor on both sides, with a fingerprint to compare and nothing imported over existing sites
 - SQLite by default with PostgreSQL, MySQL, and MariaDB support
 - Docker Compose deployment
 
@@ -402,6 +403,8 @@ BurrowGate checks GitHub Releases for a newer stable version every hour (`BG_UPD
 | `BG_HA_CHANGELOG_RETENTION_DAYS`          | `30`                                 | How long replication changelog history is kept before pruning                                   |
 | `BG_HA_DISCONNECTED_READY_GRACE_SECONDS`  | `60`                                 | How long a replica stays "ready" behind the load balancer after losing the primary link         |
 | `BG_HA_MAX_SYNC_STALENESS_SECONDS`        | `30`                                 | Maximum replication lag before a replica marks itself not ready                                 |
+| `BG_SITE_MIGRATION_MAX_BYTES`             | `134217728`                          | Largest encrypted site migration sent or received (see `docs/SITE_MIGRATION.md`)                |
+| `BG_SITE_MIGRATION_MAX_EXPANDED_BYTES`    | `536870912`                          | Largest site migration accepted once decompressed (see `docs/SITE_MIGRATION.md`)                |
 
 See [`.env.example`](.env.example) for every available setting.
 

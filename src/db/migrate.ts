@@ -833,6 +833,36 @@ CREATE TABLE IF NOT EXISTS ha_enrollment_codes (
   expires_at BIGINT NOT NULL,
   used_at BIGINT NULL
 );
+CREATE TABLE IF NOT EXISTS site_migration_requests (
+  id VARCHAR(64) PRIMARY KEY,
+  secret_encrypted TEXT NOT NULL,
+  private_key_encrypted TEXT NOT NULL,
+  public_key VARCHAR(255) NOT NULL,
+  receive_url TEXT NOT NULL,
+  created_by VARCHAR(255) NOT NULL,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  used_at BIGINT NULL,
+  revoked_at BIGINT NULL
+);
+CREATE TABLE IF NOT EXISTS site_migration_offers (
+  id VARCHAR(64) PRIMARY KEY,
+  request_id VARCHAR(64) NOT NULL,
+  source_name VARCHAR(255) NOT NULL,
+  source_version VARCHAR(64) NOT NULL,
+  source_ip VARCHAR(128) NOT NULL,
+  manifest_json TEXT NOT NULL,
+  bundle_path TEXT NULL,
+  bundle_sha256 VARCHAR(64) NOT NULL,
+  bundle_bytes BIGINT NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  received_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  decided_by VARCHAR(255) NULL,
+  decided_at BIGINT NULL,
+  result_json TEXT NULL
+);
 CREATE TABLE IF NOT EXISTS ha_promotion_intent (
   id INTEGER PRIMARY KEY,
   promotion_id VARCHAR(64) NOT NULL UNIQUE,

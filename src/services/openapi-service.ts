@@ -14,6 +14,7 @@ import { searchPaths } from "../openapi/paths/search.ts";
 import { siteAdminPaths } from "../openapi/paths/site-admin.ts";
 import { metricsPaths } from "../openapi/paths/metrics.ts";
 import { identityPaths } from "../openapi/paths/identity.ts";
+import { siteMigrationPaths } from "../openapi/paths/site-migrations.ts";
 import { monitoringPaths, monitoringSchemas } from "../openapi/monitoring.ts";
 import type { JsonSchema, PathItemObject } from "../openapi/types.ts";
 
@@ -39,6 +40,7 @@ const PATH_FRAGMENTS: Array<Record<string, PathItemObject>> = [
 	siteAdminPaths,
 	metricsPaths,
 	identityPaths,
+	siteMigrationPaths,
 ];
 
 const SCHEMA_FRAGMENTS: Array<Record<string, JsonSchema>> = [

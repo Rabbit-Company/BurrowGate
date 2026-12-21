@@ -53,6 +53,7 @@ import { registerFirewallSyncAdminRoutes } from "./routes/firewall-sync-admin-ro
 import { registerCrowdSecAdminRoutes } from "./routes/crowdsec-admin-routes.ts";
 import { registerDnsAdminRoutes } from "./routes/dns-admin-routes.ts";
 import { registerHaClusterAdminRoutes } from "./routes/ha-cluster-admin-routes.ts";
+import { registerSiteMigrationAdminRoutes } from "./routes/site-migration-admin-routes.ts";
 import { registerHostAdminRoutes } from "./routes/host-admin-routes.ts";
 import { registerLogAdminRoutes } from "./routes/log-admin-routes.ts";
 import { haVersionWriteGuard } from "./routes/ha-version-write-guard.ts";
@@ -233,6 +234,8 @@ app.use("/_burrowgate/api/*", rateLimit({ windowMs: 60_000, max: 6000, headers: 
 app.use("/_burrowgate/api/v1/*", rateLimit({ windowMs: 60_000, max: 300, headers: true }));
 app.use("/_burrowgate/api/challenge/*", rateLimit({ windowMs: 60_000, max: 120, headers: true }));
 app.use("/_burrowgate/api/access/session/introspect", rateLimit({ windowMs: 60_000, max: 600, headers: true }));
+// Deliveries carry a whole site and are authenticated by a one-use code, so there is never a reason for many.
+app.use("/_burrowgate/api/admin/site-migrations/incoming", rateLimit({ windowMs: 60_000, max: 30, headers: true }));
 app.use(async (ctx, next) => fullAccessTokenBoundaryResponse(ctx.req) ?? (await next()));
 app.use(async (ctx, next) => {
 	const blocked = haVersionWriteGuard(ctx.req);
@@ -281,6 +284,7 @@ registerFirewallSyncAdminRoutes(app);
 registerCrowdSecAdminRoutes(app);
 registerDnsAdminRoutes(app);
 registerHaClusterAdminRoutes(app);
+registerSiteMigrationAdminRoutes(app);
 registerHostAdminRoutes(app);
 registerLogAdminRoutes(app);
 if (config.openMetrics.enabled) app.get(OPENMETRICS_PATH, (ctx) => openMetricsResponse(ctx.req));

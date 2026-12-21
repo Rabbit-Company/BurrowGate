@@ -386,4 +386,3 @@ export declare class BrowserSessionAssertionClient {
     /** Starts a background refresh and reports failures without rejecting globally. */
     private runBackgroundRefresh;
 }
-//# sourceMappingURL=mod.d.ts.map

@@ -943,3 +943,39 @@ export interface ApiTokenRecord {
 	created_at: number;
 	expires_at: number | null;
 }
+
+/** A one-time code this instance minted so another BurrowGate can send it sites. Never replicated: it lives on the node that minted it. */
+export interface SiteMigrationRequestRecord {
+	id: string;
+	secret_encrypted: string;
+	private_key_encrypted: string;
+	public_key: string;
+	receive_url: string;
+	created_by: string;
+	created_at: number;
+	expires_at: number;
+	failed_attempts: number;
+	used_at: number | null;
+	revoked_at: number | null;
+}
+
+export type SiteMigrationOfferStatus = "pending" | "importing" | "imported" | "rejected" | "expired" | "failed";
+
+/** Sites another BurrowGate sent here, waiting for an administrator to review and accept them. */
+export interface SiteMigrationOfferRecord {
+	id: string;
+	request_id: string;
+	source_name: string;
+	source_version: string;
+	source_ip: string;
+	manifest_json: string;
+	bundle_path: string | null;
+	bundle_sha256: string;
+	bundle_bytes: number;
+	status: SiteMigrationOfferStatus;
+	received_at: number;
+	expires_at: number;
+	decided_by: string | null;
+	decided_at: number | null;
+	result_json: string | null;
+}

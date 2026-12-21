@@ -8,6 +8,7 @@ import { registerDnsAdminRoutes } from "../src/routes/dns-admin-routes.ts";
 import { registerHaClusterAdminRoutes } from "../src/routes/ha-cluster-admin-routes.ts";
 import { registerLogAdminRoutes } from "../src/routes/log-admin-routes.ts";
 import { registerHostAdminRoutes } from "../src/routes/host-admin-routes.ts";
+import { registerSiteMigrationAdminRoutes } from "../src/routes/site-migration-admin-routes.ts";
 import { createAdminUser } from "../src/services/admin-user-service.ts";
 import { createAdminSession } from "../src/services/session-service.ts";
 import { buildOpenApiDocument } from "../src/services/openapi-service.ts";
@@ -22,6 +23,7 @@ registerDnsAdminRoutes(app);
 registerHaClusterAdminRoutes(app);
 registerLogAdminRoutes(app);
 registerHostAdminRoutes(app);
+registerSiteMigrationAdminRoutes(app);
 const BASE = "http://admin.test/_burrowgate/api";
 
 function collectRefs(node: unknown, refs: Set<string>): void {

@@ -82,6 +82,9 @@ import type {
 	OriginBackendHealthEventRecord,
 	LatencyCheckResult,
 	SystemMetricSample,
+	SiteMigrationOfferRecord,
+	SiteMigrationOfferStatus,
+	SiteMigrationRequestRecord,
 } from "../types.ts";
 
 export type SortDirection = "asc" | "desc";
@@ -415,6 +418,27 @@ export function isTransientDatabaseError(error: unknown): boolean {
 function deletedRowCount(result: unknown): number {
 	const metadata = result as { count?: number | null; affectedRows?: number | null };
 	return toNumber(metadata.count ?? metadata.affectedRows);
+}
+
+function normalizeSiteMigrationRequest(row: SiteMigrationRequestRecord): SiteMigrationRequestRecord {
+	return {
+		...row,
+		created_at: toNumber(row.created_at),
+		expires_at: toNumber(row.expires_at),
+		failed_attempts: toNumber(row.failed_attempts),
+		used_at: row.used_at === null ? null : toNumber(row.used_at),
+		revoked_at: row.revoked_at === null ? null : toNumber(row.revoked_at),
+	};
+}
+
+function normalizeSiteMigrationOffer(row: SiteMigrationOfferRecord): SiteMigrationOfferRecord {
+	return {
+		...row,
+		bundle_bytes: toNumber(row.bundle_bytes),
+		received_at: toNumber(row.received_at),
+		expires_at: toNumber(row.expires_at),
+		decided_at: row.decided_at === null ? null : toNumber(row.decided_at),
+	};
 }
 
 function pageResult<T>(items: T[], totalValue: unknown, page: number, pageSize: number): PageResult<T> {
@@ -968,6 +992,89 @@ const SNAPSHOT_TABLES: Array<{ entityType: ReplicatedEntityType; table: string; 
 	{ entityType: "acme_account", table: "acme_accounts", entityId: (row) => row.id as string },
 	{ entityType: "ha_cluster_member", table: "ha_cluster_members", entityId: (row) => row.node_id as string },
 ];
+
+/**
+ * What a site consists of, for moving it to another BurrowGate instance.
+ *
+ * `config` tables are replicated in HA, so an import also writes a changelog
+ * entry for each row and replicas receive the site like any other edit. `scope`
+ * says how a table's rows are found for one site. Tables that are deliberately
+ * left out: visitor sessions and challenge flows (short-lived, visitors simply
+ * pass a check again), admin permissions (they name this instance's admins),
+ * scheduled changes, ACME HTTP-01 challenges, and health state, which the new
+ * instance measures for itself.
+ */
+export const SITE_MIGRATION_CONFIG_TABLES = [
+	{ table: "sites", entityType: "site", scope: "id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "site_origins", entityType: "site_origin", scope: "site_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "site_tls_settings", entityType: "site_tls_settings", scope: "site_id", entityId: (row: Record<string, unknown>) => row.site_id as string },
+	{ table: "certificates", entityType: "certificate", scope: "site_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "route_policies", entityType: "route_policy", scope: "site_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "route_ip_rules", entityType: "route_ip_rule", scope: "route_policy_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "route_country_rules", entityType: "route_country_rule", scope: "route_policy_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "route_asn_rules", entityType: "route_asn_rule", scope: "route_policy_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "ip_rules", entityType: "ip_rule", scope: "site_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "country_rules", entityType: "country_rule", scope: "site_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "asn_rules", entityType: "asn_rule", scope: "site_id", entityId: (row: Record<string, unknown>) => row.id as string },
+	{ table: "site_access_settings", entityType: "site_access_settings", scope: "site_id", entityId: (row: Record<string, unknown>) => row.site_id as string },
+	{ table: "site_sso_settings", entityType: "site_sso_settings", scope: "site_id", entityId: (row: Record<string, unknown>) => row.site_id as string },
+	{
+		table: "site_access_users",
+		entityType: "site_access_user",
+		scope: "site_id",
+		entityId: (row: Record<string, unknown>) => `${row.site_id as string}:${row.user_id as string}`,
+	},
+	{
+		table: "access_webauthn_credentials",
+		entityType: "access_webauthn_credential",
+		scope: "site_id",
+		entityId: (row: Record<string, unknown>) => row.id as string,
+	},
+] as const satisfies ReadonlyArray<{
+	table: string;
+	entityType: ReplicatedEntityType;
+	scope: "id" | "site_id" | "route_policy_id";
+	entityId: (row: Record<string, unknown>) => string;
+}>;
+
+/** Shared records a migrated site refers to. Brought along by ID, and reused when the destination already has that exact ID. */
+export const SITE_MIGRATION_SHARED_TABLES = [
+	{ table: "dns_providers", entityType: "dns_provider" },
+	{ table: "access_users", entityType: "access_user" },
+] as const satisfies ReadonlyArray<{ table: string; entityType: ReplicatedEntityType }>;
+
+/** Per-node traffic history. Optional, never replicated (see docs/HIGH_AVAILABILITY.md), and imported in small batches. */
+export const SITE_MIGRATION_HISTORY_TABLES = ["request_events", "bandwidth_minutes", "origin_latency_minutes", "certificate_events"] as const;
+
+export type SiteMigrationConfigTable = (typeof SITE_MIGRATION_CONFIG_TABLES)[number]["table"];
+export type SiteMigrationSharedTable = (typeof SITE_MIGRATION_SHARED_TABLES)[number]["table"];
+export type SiteMigrationHistoryTable = (typeof SITE_MIGRATION_HISTORY_TABLES)[number];
+
+/** One row to insert during an import. `entityType` is set for replicated rows, which also get a changelog entry. */
+export interface SiteMigrationImportRow {
+	table: SiteMigrationConfigTable | SiteMigrationSharedTable;
+	entityType: ReplicatedEntityType;
+	entityId: string;
+	row: Record<string, unknown>;
+}
+
+const SITE_MIGRATION_TABLE_NAMES = new Set<string>([
+	...SITE_MIGRATION_CONFIG_TABLES.map((table) => table.table),
+	...SITE_MIGRATION_SHARED_TABLES.map((table) => table.table),
+	...SITE_MIGRATION_HISTORY_TABLES,
+]);
+const SITE_MIGRATION_COLUMN_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
+
+/** Table and column names reach SQL as identifiers, so both are checked against fixed rules before any query is built. */
+function assertSiteMigrationRow(table: string, row: Record<string, unknown>): void {
+	if (!SITE_MIGRATION_TABLE_NAMES.has(table)) throw new Error(`Site migration cannot write table ${table}`);
+	for (const [column, value] of Object.entries(row)) {
+		if (!SITE_MIGRATION_COLUMN_PATTERN.test(column)) throw new Error(`Invalid column name in site migration data for ${table}`);
+		if (value !== null && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+			throw new Error(`Invalid value for ${table}.${column} in site migration data`);
+		}
+	}
+}
 
 async function withConsistentSnapshot<T>(fn: (transaction: TransactionSQL) => Promise<T>): Promise<T> {
 	if (isSqliteDatabase()) return await db.begin(fn);
@@ -5598,6 +5705,125 @@ export const repository = {
 	async recentDeadLetteredRelays(limit: number): Promise<DeadLetteredRelayRecord[]> {
 		return (await db`SELECT * FROM dead_lettered_relays ORDER BY occurred_at DESC LIMIT ${limit}`) as DeadLetteredRelayRecord[];
 	},
+	// --- Site migration ---------------------------------------------------
+
+	/** Rows of one migrated table for the given scope values (site IDs or route policy IDs). */
+	async siteMigrationRows(table: SiteMigrationConfigTable | SiteMigrationSharedTable, column: string, values: string[]): Promise<Record<string, unknown>[]> {
+		if (!SITE_MIGRATION_TABLE_NAMES.has(table) || !SITE_MIGRATION_COLUMN_PATTERN.test(column)) throw new Error("Invalid site migration query");
+		if (values.length === 0) return [];
+		return [...((await db`SELECT * FROM ${db(table)} WHERE ${db(column)} IN ${db(values)}`) as Record<string, unknown>[])];
+	},
+	/** One page of a site's history, oldest first, so a large table is never read in one query. */
+	async siteMigrationHistoryPage(table: SiteMigrationHistoryTable, siteId: string, offset: number, limit: number): Promise<Record<string, unknown>[]> {
+		if (!(SITE_MIGRATION_HISTORY_TABLES as readonly string[]).includes(table)) throw new Error("Invalid site migration query");
+		const take = Math.max(1, Math.trunc(limit));
+		const skip = Math.max(0, Math.trunc(offset));
+		// One literal query per table keeps ORDER BY out of string building and every value bound.
+		const rows =
+			table === "bandwidth_minutes"
+				? await db`SELECT * FROM bandwidth_minutes WHERE site_id=${siteId} ORDER BY bucket_start, ip, country_code, protocol LIMIT ${take} OFFSET ${skip}`
+				: table === "origin_latency_minutes"
+					? await db`SELECT * FROM origin_latency_minutes WHERE site_id=${siteId} ORDER BY bucket_start, origin_id LIMIT ${take} OFFSET ${skip}`
+					: table === "request_events"
+						? await db`SELECT * FROM request_events WHERE site_id=${siteId} ORDER BY created_at, id LIMIT ${take} OFFSET ${skip}`
+						: await db`SELECT * FROM certificate_events WHERE site_id=${siteId} ORDER BY created_at, id LIMIT ${take} OFFSET ${skip}`;
+		return [...(rows as Record<string, unknown>[])];
+	},
+	async siteMigrationHistoryCount(table: SiteMigrationHistoryTable, siteId: string): Promise<number> {
+		if (!(SITE_MIGRATION_HISTORY_TABLES as readonly string[]).includes(table)) throw new Error("Invalid site migration query");
+		const rows = (await db`SELECT COUNT(*) AS total FROM ${db(table)} WHERE site_id=${siteId}`) as Array<{ total: unknown }>;
+		return toNumber(rows[0]?.total);
+	},
+	/** Which of these IDs already exist in a table. Used to find conflicts before anything is written. */
+	async siteMigrationExistingIds(table: SiteMigrationConfigTable | SiteMigrationSharedTable, column: string, values: string[]): Promise<Set<string>> {
+		const rows = await this.siteMigrationRows(table, column, values);
+		return new Set(rows.map((row) => String(row[column])));
+	},
+	/**
+	 * Inserts a migrated site's configuration in one transaction, with a changelog
+	 * entry per row, so it either arrives whole or not at all and HA replicas get
+	 * exactly what the primary got.
+	 */
+	async importSiteMigrationConfig(rows: SiteMigrationImportRow[]): Promise<void> {
+		assertPrimaryWritable("a migrated site");
+		for (const item of rows) assertSiteMigrationRow(item.table, item.row);
+		await db.begin(async (transaction) => {
+			for (const item of rows) {
+				await transaction`INSERT INTO ${transaction(item.table)} ${transaction(item.row)}`;
+				await appendChangelogEntry(transaction, item.entityType, item.entityId, "insert", item.row);
+			}
+		});
+	},
+	/** Per-node history is not replicated, so this is a plain insert, kept to small transactions so live traffic logging is not held up. */
+	async insertSiteMigrationHistory(table: SiteMigrationHistoryTable, rows: Record<string, unknown>[]): Promise<void> {
+		if (rows.length === 0) return;
+		for (const row of rows) assertSiteMigrationRow(table, row);
+		await db.begin(async (transaction) => {
+			await transaction`INSERT INTO ${transaction(table)} ${transaction(rows)}`;
+		});
+	},
+
+	async insertSiteMigrationRequest(record: SiteMigrationRequestRecord): Promise<void> {
+		await db`INSERT INTO site_migration_requests ${db(record)}`;
+	},
+	async siteMigrationRequestById(id: string): Promise<SiteMigrationRequestRecord | null> {
+		const rows = (await db`SELECT * FROM site_migration_requests WHERE id=${id} LIMIT 1`) as SiteMigrationRequestRecord[];
+		return rows[0] ? normalizeSiteMigrationRequest(rows[0]) : null;
+	},
+	async listSiteMigrationRequests(): Promise<SiteMigrationRequestRecord[]> {
+		const rows = (await db`SELECT * FROM site_migration_requests ORDER BY created_at DESC`) as SiteMigrationRequestRecord[];
+		return rows.map(normalizeSiteMigrationRequest);
+	},
+	/** Counts a failed delivery attempt. Returns the new total, so the caller can burn the code after too many. */
+	async recordSiteMigrationRequestFailure(id: string): Promise<number> {
+		await db`UPDATE site_migration_requests SET failed_attempts = failed_attempts + 1 WHERE id=${id}`;
+		const rows = (await db`SELECT failed_attempts FROM site_migration_requests WHERE id=${id}`) as Array<{ failed_attempts: unknown }>;
+		return toNumber(rows[0]?.failed_attempts);
+	},
+	/** Marks a code used. Only one caller can win, so a code can never deliver two offers. */
+	async consumeSiteMigrationRequest(id: string, now: number): Promise<boolean> {
+		const result =
+			await db`UPDATE site_migration_requests SET used_at=${now} WHERE id=${id} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${now}`;
+		return deletedRowCount(result) === 1;
+	},
+	async revokeSiteMigrationRequest(id: string, now: number): Promise<boolean> {
+		const result = await db`UPDATE site_migration_requests SET revoked_at=${now} WHERE id=${id} AND used_at IS NULL AND revoked_at IS NULL`;
+		return deletedRowCount(result) === 1;
+	},
+	async deleteSiteMigrationRequestsBefore(cutoff: number): Promise<void> {
+		await db`DELETE FROM site_migration_requests WHERE expires_at < ${cutoff}`;
+	},
+
+	async insertSiteMigrationOffer(record: SiteMigrationOfferRecord): Promise<void> {
+		await db`INSERT INTO site_migration_offers ${db(record)}`;
+	},
+	async siteMigrationOfferById(id: string): Promise<SiteMigrationOfferRecord | null> {
+		const rows = (await db`SELECT * FROM site_migration_offers WHERE id=${id} LIMIT 1`) as SiteMigrationOfferRecord[];
+		return rows[0] ? normalizeSiteMigrationOffer(rows[0]) : null;
+	},
+	async listSiteMigrationOffers(): Promise<SiteMigrationOfferRecord[]> {
+		const rows = (await db`SELECT * FROM site_migration_offers ORDER BY received_at DESC`) as SiteMigrationOfferRecord[];
+		return rows.map(normalizeSiteMigrationOffer);
+	},
+	/** Moves an offer from one status to the next only if it is still in `from`, so two administrators cannot both accept it. */
+	async transitionSiteMigrationOffer(
+		id: string,
+		from: SiteMigrationOfferStatus,
+		changes: Pick<SiteMigrationOfferRecord, "status"> & Partial<Pick<SiteMigrationOfferRecord, "decided_by" | "decided_at" | "result_json" | "bundle_path">>,
+	): Promise<boolean> {
+		const result = await db`UPDATE site_migration_offers SET
+			status=${changes.status},
+			decided_by=COALESCE(${changes.decided_by ?? null}, decided_by),
+			decided_at=COALESCE(${changes.decided_at ?? null}, decided_at),
+			result_json=COALESCE(${changes.result_json ?? null}, result_json)
+			WHERE id=${id} AND status=${from}`;
+		const moved = deletedRowCount(result) === 1;
+		if (moved && changes.bundle_path === null) await db`UPDATE site_migration_offers SET bundle_path=NULL WHERE id=${id}`;
+		return moved;
+	},
+	async deleteSiteMigrationOffersBefore(cutoff: number): Promise<void> {
+		await db`DELETE FROM site_migration_offers WHERE received_at < ${cutoff}`;
+	},
 };
 
 const PRIMARY_WRITE_METHOD_NAMES = [
@@ -5700,6 +5926,7 @@ const PRIMARY_WRITE_METHOD_NAMES = [
 	"insertFirewallSyncWhitelistCidr",
 	"deleteFirewallSyncWhitelistCidr",
 	"saveCrowdSecSettings",
+	"importSiteMigrationConfig",
 ] as const satisfies ReadonlyArray<keyof typeof repository>;
 
 type AsyncRepositoryMethod = (...args: unknown[]) => Promise<unknown>;

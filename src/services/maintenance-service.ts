@@ -5,6 +5,7 @@ import { renewDueCertificates } from "./acme-service.ts";
 import { backfillGeoIp } from "./geoip-service.ts";
 import { invalidateNetworkPolicy } from "./ip-rule-service.ts";
 import { openMetrics } from "./openmetrics-service.ts";
+import { sweepSiteMigrations } from "./site-migration-service.ts";
 import { invalidateStreamNetworkPolicy } from "./stream-ip-rule-service.ts";
 
 const DAY_MS = 86_400_000;
@@ -249,6 +250,12 @@ async function runHousekeeping(): Promise<void> {
 		await backfillGeoIp();
 	} catch (error) {
 		Logger.error("GeoIP backfill maintenance failed", { error });
+	}
+	try {
+		// Deletes what expired or was abandoned: stored offers hold private keys.
+		await sweepSiteMigrations();
+	} catch (error) {
+		Logger.error("Site migration housekeeping failed", { error });
 	}
 	try {
 		await renewDueCertificates();

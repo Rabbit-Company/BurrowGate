@@ -17,7 +17,7 @@ export interface UpdateStatus {
 	error: string | null;
 }
 
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
 	const partsA = a.split(".").map((part) => Number.parseInt(part, 10) || 0);
 	const partsB = b.split(".").map((part) => Number.parseInt(part, 10) || 0);
 	const length = Math.max(partsA.length, partsB.length);

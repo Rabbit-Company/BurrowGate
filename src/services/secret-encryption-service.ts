@@ -112,6 +112,38 @@ export async function decryptSecret(value: string): Promise<string> {
 	return await decryptWithKey(value, await encryptionKey());
 }
 
+/**
+ * Encrypts binary data with the master key, as `nonce || ciphertext`.
+ * `associatedData` is authenticated but not stored, so the same value must be
+ * supplied to decrypt: it binds the blob to what it belongs to (for example a
+ * row ID) and stops one stored blob being swapped in for another.
+ */
+export async function encryptBytesAtRest(value: Uint8Array, associatedData: string): Promise<Uint8Array> {
+	const nonce = crypto.getRandomValues(new Uint8Array(12));
+	const ciphertext = new Uint8Array(
+		await crypto.subtle.encrypt(
+			{ name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode(associatedData) },
+			await encryptionKey(),
+			value as Uint8Array<ArrayBuffer>,
+		),
+	);
+	const output = new Uint8Array(nonce.byteLength + ciphertext.byteLength);
+	output.set(nonce, 0);
+	output.set(ciphertext, nonce.byteLength);
+	return output;
+}
+
+export async function decryptBytesAtRest(value: Uint8Array, associatedData: string): Promise<Uint8Array> {
+	if (value.byteLength < 12 + 16) throw new Error("Encrypted data is truncated");
+	return new Uint8Array(
+		await crypto.subtle.decrypt(
+			{ name: "AES-GCM", iv: value.slice(0, 12), additionalData: new TextEncoder().encode(associatedData) },
+			await encryptionKey(),
+			value.slice(12),
+		),
+	);
+}
+
 export async function assertSecretEncryptionConfigured(): Promise<void> {
 	await encryptionKey();
 }

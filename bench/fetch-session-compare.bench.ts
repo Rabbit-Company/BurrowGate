@@ -97,14 +97,16 @@ async function compare(
 	const sessionRate = median(pairs.map((pair) => pair.session.rate));
 	const ratios = pairs.map((pair) => pair.session.rate / pair.fetch.rate);
 	const factor = expectedBytes === LARGE.length ? expectedBytes / 1_048_576 : 1;
-	console.log(JSON.stringify({
-		name,
-		unit: expectedBytes === LARGE.length ? "MiB/s" : "req/s",
-		fetch: fetchRate * factor,
-		session: sessionRate * factor,
-		medianSessionToFetch: median(ratios),
-		pairRatios: ratios,
-	}));
+	console.log(
+		JSON.stringify({
+			name,
+			unit: expectedBytes === LARGE.length ? "MiB/s" : "req/s",
+			fetch: fetchRate * factor,
+			session: sessionRate * factor,
+			medianSessionToFetch: median(ratios),
+			pairRatios: ratios,
+		}),
+	);
 }
 
 async function main(): Promise<void> {
@@ -118,11 +120,28 @@ async function main(): Promise<void> {
 	try {
 		const certPath = join(directory, "cert.pem");
 		const keyPath = join(directory, "key.pem");
-		const openssl = Bun.spawnSync([
-			"openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
-			"-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-			"-keyout", keyPath, "-out", certPath,
-		], { stderr: "ignore" });
+		const openssl = Bun.spawnSync(
+			[
+				"openssl",
+				"req",
+				"-x509",
+				"-newkey",
+				"rsa:2048",
+				"-sha256",
+				"-nodes",
+				"-days",
+				"1",
+				"-subj",
+				"/CN=127.0.0.1",
+				"-addext",
+				"subjectAltName=IP:127.0.0.1",
+				"-keyout",
+				keyPath,
+				"-out",
+				certPath,
+			],
+			{ stderr: "ignore" },
+		);
 		if (openssl.exitCode !== 0) throw new Error(`openssl exited ${openssl.exitCode}`);
 		const [cert, key] = await Promise.all([readFile(certPath, "utf8"), readFile(keyPath, "utf8")]);
 		const ports = { fetch: new Set<number>(), session: new Set<number>() };
@@ -165,16 +184,25 @@ async function main(): Promise<void> {
 		const tls = { ca: cert };
 
 		const post = await httpSession.fetch(`${http}/echo`, {
-			method: "POST", body: "session-body", headers: { "x-echo": "preserved" }, redirect: "manual", decompress: false,
+			method: "POST",
+			body: "session-body",
+			headers: { "x-echo": "preserved" },
+			redirect: "manual",
+			decompress: false,
 		});
-		if (post.status !== 200 || post.headers.get("x-echo") !== "preserved" || await post.text() !== "session-body")
+		if (post.status !== 200 || post.headers.get("x-echo") !== "preserved" || (await post.text()) !== "session-body")
 			throw new Error("Session POST/header/body check failed");
 		const redirect = await httpSession.fetch(`${http}/redirect`, { redirect: "manual" });
 		if (redirect.status !== 302 || redirect.headers.get("location") !== "/small") throw new Error("Manual redirect check failed");
 		await redirect.body?.cancel();
 		const compressed = await httpSession.fetch(`${http}/gzip`, { decompress: false });
 		const compressedBytes = await compressed.bytes();
-		if (compressed.headers.get("content-encoding") !== "gzip" || compressedBytes.length !== COMPRESSED.length || compressedBytes[0] !== 0x1f || compressedBytes[1] !== 0x8b)
+		if (
+			compressed.headers.get("content-encoding") !== "gzip" ||
+			compressedBytes.length !== COMPRESSED.length ||
+			compressedBytes[0] !== 0x1f ||
+			compressedBytes[1] !== 0x8b
+		)
 			throw new Error("Compressed response passthrough check failed");
 		let aborted = false;
 		try {
@@ -185,7 +213,12 @@ async function main(): Promise<void> {
 		if (!aborted) throw new Error("Abort signal check failed");
 		await drain(await httpsSession.fetch(`${https}/small`), SMALL.length);
 		await drain(await mtlsSession.fetch(`${mtls}/small`), SMALL.length);
-		console.log(JSON.stringify({ checks: "POST, headers, body, manual redirect, compressed passthrough, abort, custom CA TLS, client certificate: passed", bun: Bun.version }));
+		console.log(
+			JSON.stringify({
+				checks: "POST, headers, body, manual redirect, compressed passthrough, abort, custom CA TLS, client certificate: passed",
+				bun: Bun.version,
+			}),
+		);
 
 		if (!process.argv.includes("--mtls-only")) {
 			await compare("HTTP 1 KiB sequential", `${http}/small`, 1, SMALL.length, httpSession);

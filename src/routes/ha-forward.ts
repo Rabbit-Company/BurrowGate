@@ -10,7 +10,7 @@ function isAlreadyForwarded(request: Request): boolean {
 	return request.headers.get(FORWARD_LOOP_GUARD_HEADER) === "1";
 }
 
-async function forwardRequestToPrimary(request: Request): Promise<Response> {
+async function forwardRequestToPrimary(request: Request, timeoutMs = 10_000): Promise<Response> {
 	const target = new URL(new URL(request.url).pathname + new URL(request.url).search, config.ha.primaryAdminUrl!);
 	const headers = new Headers();
 	for (const name of FORWARDED_HEADERS) {
@@ -24,7 +24,7 @@ async function forwardRequestToPrimary(request: Request): Promise<Response> {
 		headers,
 		body: hasBody ? await request.clone().arrayBuffer() : undefined,
 		redirect: "manual",
-		signal: AbortSignal.timeout(10_000),
+		signal: AbortSignal.timeout(timeoutMs),
 		tls: await pinnedHaTlsOptions(),
 	});
 	const responseHeaders = new Headers(response.headers);
@@ -33,14 +33,15 @@ async function forwardRequestToPrimary(request: Request): Promise<Response> {
 	return new Response(await response.arrayBuffer(), { status: response.status, headers: responseHeaders });
 }
 
-export async function forwardToPrimaryIfReplica(request: Request): Promise<Response | null> {
+/** `timeoutMs` is for the rare write that legitimately runs long on the primary, such as importing a migrated site. */
+export async function forwardToPrimaryIfReplica(request: Request, timeoutMs = 10_000): Promise<Response | null> {
 	if (!config.ha.enabled || config.ha.role !== "replica") return null;
 	if (!config.ha.primaryAdminUrl) {
 		return jsonResponse({ error: "This replica is misconfigured: BG_HA_PRIMARY_ADMIN_URL is not set" }, 500);
 	}
 	if (isAlreadyForwarded(request)) return null;
 	try {
-		return await forwardRequestToPrimary(request);
+		return await forwardRequestToPrimary(request, timeoutMs);
 	} catch (error) {
 		Logger.error("HA: failed to forward admin write to the primary", { error, url: request.url });
 		return jsonResponse({ error: "The primary BurrowGate instance is unreachable - this replica cannot apply admin writes right now" }, 503);

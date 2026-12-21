@@ -2677,3 +2677,26 @@ form.grid label {
 		grid-template-columns: 1fr;
 	}
 }
+
+.mono {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+textarea.input.mono {
+	width: 100%;
+	word-break: break-all;
+	resize: vertical;
+}
+.fingerprint {
+	font-size: 1.4rem;
+	letter-spacing: 0.08em;
+	text-align: center;
+}
+.migration-offer {
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	padding: 1rem;
+	margin-bottom: 1rem;
+}
+.migration-offer ul {
+	margin: 0.4rem 0;
+}
