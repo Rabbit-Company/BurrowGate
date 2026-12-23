@@ -1,6 +1,8 @@
+import { secureCookieForRequest } from "../config.ts";
 import { repository } from "../db/repository.ts";
 import type { AdminSsoSettingsRecord, AdminUserRecord } from "../types.ts";
-import { randomToken, sha256Hex } from "../utils/crypto.ts";
+import { parseCookies, serializeCookie } from "../utils/cookies.ts";
+import { randomToken, sha256Hex, timingSafeEqualText } from "../utils/crypto.ts";
 import { normalizeAdminUsername } from "./admin-user-service.ts";
 import {
 	buildAuthorizationUrl,
@@ -120,6 +122,7 @@ export async function updateAdminSsoSettings(input: AdminSsoSettingsInput): Prom
 }
 
 interface PendingAdminSso {
+	binding: string;
 	nonce: string;
 	codeVerifier: string;
 	redirectUri: string;
@@ -127,13 +130,31 @@ interface PendingAdminSso {
 }
 
 const PENDING_SSO_TTL_MS = 5 * 60_000;
+const SSO_BINDING_COOKIE = "bg_admin_sso";
 const pendingAdminSso = new Map<string, PendingAdminSso>();
+
+export function adminSsoBindingCookie(request: Request, binding: string): string {
+	return serializeCookie(SSO_BINDING_COOKIE, binding, {
+		secure: secureCookieForRequest(request),
+		httpOnly: true,
+		sameSite: "Lax",
+		maxAge: PENDING_SSO_TTL_MS / 1_000,
+	});
+}
+
+export function clearAdminSsoBindingCookie(request: Request): string {
+	return serializeCookie(SSO_BINDING_COOKIE, "", { secure: secureCookieForRequest(request), httpOnly: true, sameSite: "Lax", maxAge: 0 });
+}
+
+export function adminSsoBinding(request: Request): string {
+	return parseCookies(request.headers.get("cookie")).get(SSO_BINDING_COOKIE) ?? "";
+}
 
 function sweepPendingAdminSso(now: number): void {
 	for (const [key, entry] of pendingAdminSso) if (entry.expiresAt <= now) pendingAdminSso.delete(key);
 }
 
-export async function beginAdminSsoLogin(redirectUri: string): Promise<string> {
+export async function beginAdminSsoLogin(redirectUri: string): Promise<{ url: string; binding: string }> {
 	const settings = await repository.ensureAdminSsoSettings();
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured");
 	const document = await discoverOidcConfig(settings.issuer_url);
@@ -142,8 +163,12 @@ export async function beginAdminSsoLogin(redirectUri: string): Promise<string> {
 	const pkce = await generatePkce();
 	const now = Date.now();
 	sweepPendingAdminSso(now);
-	pendingAdminSso.set(state, { nonce, codeVerifier: pkce.verifier, redirectUri, expiresAt: now + PENDING_SSO_TTL_MS });
-	return buildAuthorizationUrl(document, { clientId: settings.client_id, redirectUri, scope: settings.scopes, state, nonce, codeChallenge: pkce.challenge });
+	const binding = randomToken();
+	pendingAdminSso.set(state, { binding, nonce, codeVerifier: pkce.verifier, redirectUri, expiresAt: now + PENDING_SSO_TTL_MS });
+	return {
+		url: buildAuthorizationUrl(document, { clientId: settings.client_id, redirectUri, scope: settings.scopes, state, nonce, codeChallenge: pkce.challenge }),
+		binding,
+	};
 }
 
 async function resolveOrProvisionAdminUser(identity: VerifiedOidcIdentity): Promise<{ user: AdminUserRecord; provisioned: boolean }> {
@@ -156,6 +181,8 @@ async function resolveOrProvisionAdminUser(identity: VerifiedOidcIdentity): Prom
 		if (byUsername.sso_subject && byUsername.sso_subject !== identity.subject) {
 			throw new Error("This account is already linked to a different single sign-on identity");
 		}
+		if (!identity.emailVerified)
+			throw new Error("The identity provider did not confirm this email address is verified, so it cannot be linked to an existing account");
 		const linked: AdminUserRecord = { ...byUsername, sso_subject: identity.subject, auth_source: "sso", updated_at: Date.now() };
 		await repository.updateAdminUser(linked);
 		return { user: linked, provisioned: false };
@@ -186,9 +213,10 @@ export interface AdminSsoLoginResult {
 	sid: string | null;
 }
 
-export async function completeAdminSsoLogin(code: string, state: string): Promise<AdminSsoLoginResult> {
+export async function completeAdminSsoLogin(code: string, state: string, binding: string): Promise<AdminSsoLoginResult> {
 	const pending = pendingAdminSso.get(state);
-	if (!pending || pending.expiresAt <= Date.now()) throw new Error("The sign-in attempt expired. Try again.");
+	if (!pending || pending.expiresAt <= Date.now() || !binding || !(await timingSafeEqualText(binding, pending.binding)))
+		throw new Error("The sign-in attempt expired. Try again.");
 	pendingAdminSso.delete(state);
 	const settings = await repository.ensureAdminSsoSettings();
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id || !settings.client_secret_encrypted) {

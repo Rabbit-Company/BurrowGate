@@ -845,6 +845,13 @@ bun test
 bun run typecheck
 ```
 
+Format the code, or only check that it is formatted:
+
+```bash
+bun run format
+bun run format:check
+```
+
 Regenerate the compressed world map assets after changing `public/world.svg`:
 
 ```bash

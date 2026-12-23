@@ -47,6 +47,8 @@ export function registerLogAdminRoutes(app: Web<any>): void {
 	app.get("/_burrowgate/api/admin/logs", async (ctx) => {
 		const user = await authenticated(ctx.req);
 		if (user instanceof Response) return user;
+		const forbidden = requireAdministrator(user);
+		if (forbidden) return forbidden;
 		const query = ctx.query();
 		const search = searchParam(new URL(ctx.req.url), logSearchSchema);
 		if (search instanceof Response) return search;
@@ -70,12 +72,16 @@ export function registerLogAdminRoutes(app: Web<any>): void {
 	app.get("/_burrowgate/api/admin/logs/archives", async (ctx) => {
 		const user = await authenticated(ctx.req);
 		if (user instanceof Response) return user;
+		const forbidden = requireAdministrator(user);
+		if (forbidden) return forbidden;
 		return jsonResponse({ items: await dailyFileLogs.archives(), canManage: user.role === "administrator" });
 	});
 
 	app.get("/_burrowgate/api/admin/logs/archives/:name", async (ctx) => {
 		const user = await authenticated(ctx.req);
 		if (user instanceof Response) return user;
+		const forbidden = requireAdministrator(user);
+		if (forbidden) return forbidden;
 		const name = ctx.params.name ?? "";
 		const path = await dailyFileLogs.archivePath(name);
 		if (!path) return jsonResponse({ error: "Log archive not found" }, 404);

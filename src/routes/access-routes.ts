@@ -262,7 +262,7 @@ export function registerAccessRoutes(app: Web<any>): void {
 		}
 		try {
 			const redirectUri = new URL("/_burrowgate/access/sso/callback", ctx.req.url).href;
-			const url = await beginAccessSsoLogin(site.id, returnPath, redirectUri);
+			const url = await beginAccessSsoLogin(site.id, session.id, returnPath, redirectUri);
 			return Response.redirect(url, 302);
 		} catch (error) {
 			return htmlResponse(
@@ -286,7 +286,7 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const session = await findAccessSession(ctx.req, site, ip);
 		if (!session) return Response.redirect(new URL(loginPath("/"), ctx.req.url).href, 302);
 		try {
-			const { user, returnPath, sid } = await completeAccessSsoLogin(site.id, code, state);
+			const { user, returnPath, sid } = await completeAccessSsoLogin(site.id, session.id, code, state);
 			const cookies = await issueAccessSession(ctx, site, session, user, sid);
 			await recordEvent({
 				siteId: site.id,

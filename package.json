@@ -1,6 +1,6 @@
 {
 	"name": "burrowgate",
-	"version": "1.55.0",
+	"version": "1.55.1",
 	"private": true,
 	"type": "module",
 	"description": "Self-hosted reverse proxy with route policies, GeoIP, rate limiting, managed WAF, browser challenges, TLS termination, and traffic monitoring.",
@@ -10,6 +10,8 @@
 		"start": "bun src/index.ts",
 		"test": "bun test",
 		"typecheck": "bun check",
+		"format": "bun fmt",
+		"format:check": "bun fmt --check",
 		"origin": "bun examples/origin.ts",
 		"example:cross-site-auth": "bun run build:auth-sdk && bun --env-file=examples/cross-site-auth/.env examples/cross-site-auth/start.ts",
 		"build:map": "bun scripts/build-map-assets.ts",

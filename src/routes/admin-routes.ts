@@ -154,9 +154,12 @@ import {
 } from "../services/admin-user-service.ts";
 import { pagedAdminAuditLog, purgeAdminAuditLog, recordAdminAudit } from "../services/admin-audit-service.ts";
 import {
+	adminSsoBinding,
+	adminSsoBindingCookie,
 	adminSsoLoginInfo,
 	adminSsoSettingsView,
 	beginAdminSsoLogin,
+	clearAdminSsoBindingCookie,
 	completeAdminSsoLogin,
 	handleAdminBackchannelLogout,
 	updateAdminSsoSettings,
@@ -408,8 +411,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!cookieCanBeIssuedForRequest(ctx.req)) return htmlResponse(loginPage(insecureCookieConfigurationMessage(), await adminSsoLoginInfo()), 409);
 		try {
 			const redirectUri = new URL("/_burrowgate/admin/sso/callback", ctx.req.url).href;
-			const url = await beginAdminSsoLogin(redirectUri);
-			return Response.redirect(url, 302);
+			const { url, binding } = await beginAdminSsoLogin(redirectUri);
+			return appendSetCookies(Response.redirect(url, 302), [adminSsoBindingCookie(ctx.req, binding)]);
 		} catch (error) {
 			return htmlResponse(loginPage(error instanceof Error ? error.message : "Unable to start single sign-on", await adminSsoLoginInfo()), 400);
 		}
@@ -425,7 +428,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		}
 		if (!cookieCanBeIssuedForRequest(ctx.req)) return htmlResponse(loginPage(insecureCookieConfigurationMessage(), await adminSsoLoginInfo()), 409);
 		try {
-			const { user, provisioned, sid } = await completeAdminSsoLogin(code, state);
+			const { user, provisioned, sid } = await completeAdminSsoLogin(code, state, adminSsoBinding(ctx.req));
 			const session = await createAdminSession(ctx.req, user.username, user.id, sid);
 			const actor: AuthenticatedAdmin = { id: user.id, username: user.username, role: user.role };
 			await recordAdminAudit({
@@ -442,7 +445,10 @@ export function registerAdminRoutes(app: Web<any>): void {
 				username: user.username,
 				provisioned,
 			});
-			return appendSetCookies(new Response(null, { status: 302, headers: { location: "/_burrowgate/admin" } }), [session.cookie]);
+			return appendSetCookies(new Response(null, { status: 302, headers: { location: "/_burrowgate/admin" } }), [
+				session.cookie,
+				clearAdminSsoBindingCookie(ctx.req),
+			]);
 		} catch (error) {
 			Logger.warn("Administrator SSO callback failed", { error, ip: getClientIp(ctx) ?? "unknown" });
 			return htmlResponse(loginPage(error instanceof Error ? error.message : "Single sign-on failed.", await adminSsoLoginInfo()), 400);

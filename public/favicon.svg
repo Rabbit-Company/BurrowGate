@@ -1,15 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="BurrowGate">
   <defs>
-    <linearGradient id="bg" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
       <stop stop-color="#8b5cf6"/>
-      <stop offset="1" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#6d28d9"/>
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="16" fill="url(#bg)"/>
-  <g transform="translate(14 14) scale(1.5)" fill="none" stroke="#0b1020" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M5 21h14a2 2 0 0 0 2 -2v-7a9 9 0 0 0 -18 0v7a2 2 0 0 0 2 2"/>
-    <path d="M8 21v-9a4 4 0 1 1 8 0v9"/>
-    <path d="M3 17h4"/>
-    <path d="M17 17h4"/>
-  </g>
+  <ellipse cx="25" cy="16" rx="4" ry="10" transform="rotate(-12 25 16)" fill="#ffffff"/>
+  <ellipse cx="39" cy="16" rx="4" ry="10" transform="rotate(12 39 16)" fill="#ffffff"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M32 19.5l17.5 5.5v11.5c0 10.8-7.2 17.8-17.5 21.5-10.3-3.7-17.5-10.7-17.5-21.5V25zM26.2 49.5V40.3a5.8 5.8 0 0 1 11.6 0v9.2z"/>
+  <rect x="26.2" y="46.3" width="11.6" height="3.2" fill="#22d3ee"/>
 </svg>

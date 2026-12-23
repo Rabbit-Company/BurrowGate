@@ -100,8 +100,15 @@ export function appendSetCookies(response: Response, cookies: string[]): Respons
 	return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+const RETURN_PATH_BASE = "http://return-path.invalid";
+
 export function safeReturnPath(value: string | null | undefined): string {
-	if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
+	if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(value)) return "/";
+	try {
+		if (new URL(value, RETURN_PATH_BASE).origin !== RETURN_PATH_BASE) return "/";
+	} catch {
+		return "/";
+	}
 	return value;
 }
 

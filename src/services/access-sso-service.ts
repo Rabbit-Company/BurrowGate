@@ -126,6 +126,7 @@ export async function updateSiteSsoSettings(siteId: string, input: SiteSsoSettin
 
 interface PendingAccessSso {
 	siteId: string;
+	sessionId: string;
 	returnPath: string;
 	nonce: string;
 	codeVerifier: string;
@@ -140,7 +141,7 @@ function sweepPendingAccessSso(now: number): void {
 	for (const [key, entry] of pendingAccessSso) if (entry.expiresAt <= now) pendingAccessSso.delete(key);
 }
 
-export async function beginAccessSsoLogin(siteId: string, returnPath: string, redirectUri: string): Promise<string> {
+export async function beginAccessSsoLogin(siteId: string, sessionId: string, returnPath: string, redirectUri: string): Promise<string> {
 	const settings = await repository.ensureSiteSsoSettings(siteId);
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured for this site");
 	const document = await discoverOidcConfig(settings.issuer_url);
@@ -149,7 +150,7 @@ export async function beginAccessSsoLogin(siteId: string, returnPath: string, re
 	const pkce = await generatePkce();
 	const now = Date.now();
 	sweepPendingAccessSso(now);
-	pendingAccessSso.set(state, { siteId, returnPath, nonce, codeVerifier: pkce.verifier, redirectUri, expiresAt: now + PENDING_SSO_TTL_MS });
+	pendingAccessSso.set(state, { siteId, sessionId, returnPath, nonce, codeVerifier: pkce.verifier, redirectUri, expiresAt: now + PENDING_SSO_TTL_MS });
 	return buildAuthorizationUrl(document, { clientId: settings.client_id, redirectUri, scope: settings.scopes, state, nonce, codeChallenge: pkce.challenge });
 }
 
@@ -163,6 +164,8 @@ async function resolveOrProvisionAccessUser(siteId: string, identity: VerifiedOi
 			if (existing.sso_subject && existing.sso_subject !== identity.subject) {
 				throw new Error("This account is already linked to a different single sign-on identity");
 			}
+			if (!identity.emailVerified)
+				throw new Error("The identity provider did not confirm this email address is verified, so it cannot be linked to an existing account");
 			user = { ...existing, sso_subject: identity.subject, auth_source: "sso", updated_at: Date.now() };
 			await repository.updateAccessUser(user);
 		} else {
@@ -195,9 +198,10 @@ export interface AccessSsoLoginResult {
 	sid: string | null;
 }
 
-export async function completeAccessSsoLogin(siteId: string, code: string, state: string): Promise<AccessSsoLoginResult> {
+export async function completeAccessSsoLogin(siteId: string, sessionId: string, code: string, state: string): Promise<AccessSsoLoginResult> {
 	const pending = pendingAccessSso.get(state);
-	if (!pending || pending.expiresAt <= Date.now() || pending.siteId !== siteId) throw new Error("The sign-in attempt expired. Try again.");
+	if (!pending || pending.expiresAt <= Date.now() || pending.siteId !== siteId || pending.sessionId !== sessionId)
+		throw new Error("The sign-in attempt expired. Try again.");
 	pendingAccessSso.delete(state);
 	const settings = await repository.ensureSiteSsoSettings(siteId);
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id || !settings.client_secret_encrypted) {
