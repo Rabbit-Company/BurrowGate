@@ -1,6 +1,12 @@
 (() => {
 	"use strict";
 
+	// Drop screenshots that fail to load so the placeholder behind them shows
+	document.querySelectorAll("img[data-remove-on-error]").forEach((image) => {
+		if (image.complete && image.naturalWidth === 0) image.remove();
+		else image.addEventListener("error", () => image.remove(), { once: true });
+	});
+
 	// Mobile nav toggle
 	const navToggle = document.querySelector(".nav-toggle");
 	const navPanel = document.querySelector(".nav-primary-links");
