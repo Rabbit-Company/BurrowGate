@@ -12,10 +12,12 @@ export function haClusterPage(): string {
 <section class="card firewall-section">
   <div class="pad section-heading"><div><h2>This node's identity</h2><p class="muted">Its display name and the address other nodes reach it at - set this before generating a join code or promoting this node from elsewhere. Applies immediately, no restart.</p></div></div>
   <div class="pad pad-topless">
-    <form id="identityForm" class="grid">
-      <label><span>This node's name</span><input id="identityNodeName" class="input" name="nodeName" placeholder="e.g. primary-fra1"></label>
-      <label><span>This node's admin URL</span><input id="identitySelfAdminUrl" class="input" name="selfAdminUrl" required placeholder="https://this-node.example.com"><small class="muted">Must be reachable by every other node in the cluster.</small></label>
-      <button class="button" type="submit">Save</button>
+    <form id="identityForm" class="cluster-form">
+      <div class="site-form-grid">
+        <label><span>This node's name</span><input id="identityNodeName" class="input" name="nodeName" placeholder="e.g. primary-fra1"></label>
+        <label><span>This node's admin URL</span><input id="identitySelfAdminUrl" class="input" name="selfAdminUrl" required placeholder="https://this-node.example.com"><small class="muted">Must be reachable by every other node in the cluster.</small></label>
+      </div>
+      <div class="row site-form-actions"><button class="button" type="submit">Save</button></div>
     </form>
   </div>
 </section>
@@ -23,13 +25,15 @@ export function haClusterPage(): string {
 <section class="card firewall-section">
   <div class="pad section-heading"><div><h2>Join an existing cluster</h2><p class="muted">Converts this node into a replica. Works even if this node is currently the primary of its own cluster of one - paste a join code from another primary's Cluster tab to link them together.</p></div></div>
   <div class="pad pad-topless">
-    <form id="joinClusterForm" class="grid">
-      <label><span>Join code</span><textarea id="joinCode" class="input" name="joinCode" rows="3" required placeholder="Paste the join code here"></textarea></label>
-      <label><span>This node's admin URL</span><input id="joinSelfAdminUrl" class="input" name="selfAdminUrl" required placeholder="https://this-node.example.com"></label>
-      <label><span>This node's name</span><input id="joinNodeName" class="input" name="nodeName" placeholder="e.g. replica-ams1"></label>
-      <button class="button" type="submit">Join cluster (restarts this instance)</button>
+    <form id="joinClusterForm" class="cluster-form">
+      <div class="site-form-grid">
+        <label class="field-full"><span>Join code</span><textarea id="joinCode" class="input" name="joinCode" rows="3" required placeholder="Paste the join code here"></textarea></label>
+        <label><span>This node's admin URL</span><input id="joinSelfAdminUrl" class="input" name="selfAdminUrl" required placeholder="https://this-node.example.com"></label>
+        <label><span>This node's name</span><input id="joinNodeName" class="input" name="nodeName" placeholder="e.g. replica-ams1"></label>
+      </div>
+      <p class="notice muted"><strong>Note:</strong> joining replaces this node's data with a full copy of the cluster's data - anything it has locally (including sites/config from being a standalone primary) is discarded.</p>
+      <div class="row site-form-actions"><button class="button" type="submit">Join cluster (restarts this instance)</button></div>
     </form>
-    <p class="muted"><strong>Note:</strong> joining replaces this node's data with a full copy of the cluster's data - anything it has locally (including sites/config from being a standalone primary) is discarded.</p>
   </div>
 </section>
 

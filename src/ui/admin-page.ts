@@ -554,7 +554,7 @@ export function adminPage(): string {
 </section>
 
 <section id="panel-access" class="tab-panel hidden">
-  <div class="route-policy-layout">
+  <div class="route-policy-layout access-layout">
     <div class="grid">
       <article class="card">
         <div class="pad section-heading"><div><h2>Access authentication</h2><p class="muted">Require a completed browser challenge and user sign-in before proxying requests.</p></div><button id="saveAccessSettings" class="button" type="button">Save</button></div>
@@ -584,6 +584,12 @@ export function adminPage(): string {
           <p class="notice muted">Back-channel logout URI (keeps sessions in sync when the provider's session ends): <code id="accessSsoBackchannelUri"></code></p>
         </div>
       </article>
+    </div>
+    <div class="grid">
+    <article class="card">
+      <div class="pad section-heading"><div><h2>Assigned users</h2><p class="muted">Editing a shared identity affects every assigned site. Removing it here only removes this site membership.</p></div><button id="refreshAccessList" class="button secondary" type="button">Refresh</button></div>
+      <div id="accessUserList" class="route-policy-list"><div class="empty-state-inline">Open the tab to load users.</div></div>
+    </article>
       <article class="card">
         <div class="pad"><h2>Create user</h2><form id="accessUserForm" class="site-form"><div class="site-form-grid"><label><span>Username</span><input id="accessUsername" class="input" autocomplete="off" maxlength="255" placeholder="ziga" required><small class="muted">Usernames are lowercase and global across all sites.</small></label><label><span>Password</span><input id="accessPassword" class="input" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required><small class="muted">Passwords are stored as secure hashes.</small></label></div><label class="check-row"><input id="accessUserEnabled" type="checkbox" checked><span><strong>User enabled</strong><small class="muted">Disabled shared users cannot sign in to any assigned site.</small></span></label><button class="button" type="submit">Create and assign</button></form></div>
       </article>
@@ -591,10 +597,6 @@ export function adminPage(): string {
         <div class="pad"><h2>Add users from another site</h2><p class="muted">Users are linked to this site. Password changes continue to apply everywhere they are assigned.</p><div class="site-form"><label><span>Source site</span><select id="accessImportSite" class="select"><option value="">Select a site</option></select></label><label><span>Users</span><select id="accessImportUsers" class="select access-user-select" multiple size="6"></select></label><button id="importAccessUsers" class="button" type="button">Add selected users</button></div></div>
       </article>
     </div>
-    <article class="card">
-      <div class="pad section-heading"><div><h2>Assigned users</h2><p class="muted">Editing a shared identity affects every assigned site. Removing it here only removes this site membership.</p></div><button id="refreshAccessList" class="button secondary" type="button">Refresh</button></div>
-      <div id="accessUserList" class="route-policy-list"><div class="empty-state-inline">Open the tab to load users.</div></div>
-    </article>
   </div>
 </section>
 
