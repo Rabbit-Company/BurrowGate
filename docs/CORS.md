@@ -12,7 +12,7 @@ explicitly per site, or per route.
 A route in `enabled` or `disabled` mode overrides the site's mode, and every
 setting below (allowed origins, methods, headers, credentials, preflight
 cache duration) for requests matching that route. A route left on `inherit`
-follows the site in full - there is no field-by-field merge between a site
+follows the site in full. There is no field-by-field merge between a site
 and a route once CORS is enabled at the route level.
 
 ## Preflight requests
@@ -33,8 +33,8 @@ verification normally.
 
 Each entry is either an exact origin (`https://app.example.com`, scheme and
 host only, no path) or `*` for any origin. `*` cannot be combined with
-specific origins, and cannot be used together with **Allow credentials** -
-the Fetch spec forbids a wildcard origin on a credentialed response, and
+specific origins, and cannot be used together with **Allow credentials**.
+The Fetch spec forbids a wildcard origin on a credentialed response, and
 browsers reject it outright, so BurrowGate rejects that combination when the
 policy is saved rather than shipping a configuration that silently fails in
 the browser.
@@ -45,9 +45,9 @@ the browser.
 - **Allowed request headers** lists the headers browser JavaScript may set on
   the request (e.g. `content-type, authorization`).
 - **Exposed response headers** lists response headers browser JavaScript is
-  allowed to read; empty by default, since browsers can already read a small
+  allowed to read, empty by default, since browsers can already read a small
   set of "simple" response headers without this. Framing and signed
-  `X-BurrowGate-*` identity headers can never be exposed - the same
+  `X-BurrowGate-*` identity headers can never be exposed, the same
   proxy-owned boundary [header policies](ROUTE_POLICIES.md) enforce.
 
 ## Credentials

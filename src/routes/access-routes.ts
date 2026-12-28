@@ -286,7 +286,7 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const session = await findAccessSession(ctx.req, site, ip);
 		if (!session) return Response.redirect(new URL(loginPath("/"), ctx.req.url).href, 302);
 		try {
-			const { user, returnPath, sid } = await completeAccessSsoLogin(site.id, session.id, code, state);
+			const { user, returnPath, sid } = await completeAccessSsoLogin(site.id, session.id, url.searchParams);
 			const cookies = await issueAccessSession(ctx, site, session, user, sid);
 			await recordEvent({
 				siteId: site.id,

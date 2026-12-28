@@ -5,16 +5,15 @@ import { parseCookies, serializeCookie } from "../utils/cookies.ts";
 import { randomToken, sha256Hex, timingSafeEqualText } from "../utils/crypto.ts";
 import { normalizeAdminUsername } from "./admin-user-service.ts";
 import {
-	buildAuthorizationUrl,
-	discoverOidcConfig,
-	exchangeAuthorizationCode,
-	generatePkce,
-	invalidateOidcDiscoveryCache,
-	verifyBackchannelLogoutToken,
-	verifyIdToken,
+	checkOidcProvider,
+	finishOidcLogin,
+	forgetOidcIssuer,
+	startOidcLogin,
+	verifyOidcLogoutToken,
+	type PendingLogin,
 	type VerifiedOidcIdentity,
 } from "./oidc-service.ts";
-import { decryptSecret, encryptSecret } from "./secret-encryption-service.ts";
+import { encryptSecret } from "./secret-encryption-service.ts";
 
 export interface AdminSsoSettingsView {
 	enabled: boolean;
@@ -102,9 +101,9 @@ export async function updateAdminSsoSettings(input: AdminSsoSettingsInput): Prom
 		} catch {
 			throw new Error("Issuer URL must be a valid URL");
 		}
-		await discoverOidcConfig(issuerUrl);
+		await checkOidcProvider(issuerUrl, clientId);
 	}
-	if (existing.issuer_url && existing.issuer_url !== issuerUrl) invalidateOidcDiscoveryCache(existing.issuer_url);
+	if (existing.issuer_url) forgetOidcIssuer(existing.issuer_url);
 	const updated: AdminSsoSettingsRecord = {
 		...existing,
 		enabled: enabled ? 1 : 0,
@@ -123,9 +122,7 @@ export async function updateAdminSsoSettings(input: AdminSsoSettingsInput): Prom
 
 interface PendingAdminSso {
 	binding: string;
-	nonce: string;
-	codeVerifier: string;
-	redirectUri: string;
+	login: PendingLogin;
 	expiresAt: number;
 }
 
@@ -157,18 +154,12 @@ function sweepPendingAdminSso(now: number): void {
 export async function beginAdminSsoLogin(redirectUri: string): Promise<{ url: string; binding: string }> {
 	const settings = await repository.ensureAdminSsoSettings();
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured");
-	const document = await discoverOidcConfig(settings.issuer_url);
-	const state = randomToken();
-	const nonce = randomToken();
-	const pkce = await generatePkce();
+	const { url, pending } = await startOidcLogin(settings, redirectUri);
 	const now = Date.now();
 	sweepPendingAdminSso(now);
 	const binding = randomToken();
-	pendingAdminSso.set(state, { binding, nonce, codeVerifier: pkce.verifier, redirectUri, expiresAt: now + PENDING_SSO_TTL_MS });
-	return {
-		url: buildAuthorizationUrl(document, { clientId: settings.client_id, redirectUri, scope: settings.scopes, state, nonce, codeChallenge: pkce.challenge }),
-		binding,
-	};
+	pendingAdminSso.set(pending.state, { binding, login: pending, expiresAt: now + PENDING_SSO_TTL_MS });
+	return { url, binding };
 }
 
 async function resolveOrProvisionAdminUser(identity: VerifiedOidcIdentity): Promise<{ user: AdminUserRecord; provisioned: boolean }> {
@@ -213,7 +204,8 @@ export interface AdminSsoLoginResult {
 	sid: string | null;
 }
 
-export async function completeAdminSsoLogin(code: string, state: string, binding: string): Promise<AdminSsoLoginResult> {
+export async function completeAdminSsoLogin(callback: URLSearchParams, binding: string): Promise<AdminSsoLoginResult> {
+	const state = callback.get("state") ?? "";
 	const pending = pendingAdminSso.get(state);
 	if (!pending || pending.expiresAt <= Date.now() || !binding || !(await timingSafeEqualText(binding, pending.binding)))
 		throw new Error("The sign-in attempt expired. Try again.");
@@ -222,17 +214,7 @@ export async function completeAdminSsoLogin(code: string, state: string, binding
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id || !settings.client_secret_encrypted) {
 		throw new Error("Single sign-on is not configured");
 	}
-	const document = await discoverOidcConfig(settings.issuer_url);
-	const clientSecret = await decryptSecret(settings.client_secret_encrypted);
-	const tokens = await exchangeAuthorizationCode(document, {
-		clientId: settings.client_id,
-		clientSecret,
-		code,
-		redirectUri: pending.redirectUri,
-		codeVerifier: pending.codeVerifier,
-	});
-	if (!tokens.id_token) throw new Error("The identity provider did not return an ID token");
-	const identity = await verifyIdToken(document, tokens.id_token, settings.client_id, pending.nonce);
+	const identity = await finishOidcLogin(settings, pending.login, callback);
 	const { user, provisioned } = await resolveOrProvisionAdminUser(identity);
 	if (user.enabled !== 1) throw new Error("This account is disabled");
 	return { user, provisioned, sid: identity.sid };
@@ -241,8 +223,7 @@ export async function completeAdminSsoLogin(code: string, state: string, binding
 export async function handleAdminBackchannelLogout(logoutToken: string): Promise<void> {
 	const settings = await repository.ensureAdminSsoSettings();
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured");
-	const document = await discoverOidcConfig(settings.issuer_url);
-	const { subject, sid } = await verifyBackchannelLogoutToken(document, logoutToken, settings.client_id);
+	const { subject, sid } = await verifyOidcLogoutToken(settings, logoutToken);
 	let revoked = 0;
 	if (sid) revoked = await repository.revokeAdminSessionsBySsoSid(sid);
 	if (revoked === 0 && subject) {

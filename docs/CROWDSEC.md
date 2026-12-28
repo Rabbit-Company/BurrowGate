@@ -2,7 +2,7 @@
 
 BurrowGate can act as a [CrowdSec](https://www.crowdsec.net/) **remediation component** (what CrowdSec's documentation also calls a bouncer). It pulls decisions from a CrowdSec Local API and enforces them on every HTTP request and every TCP/UDP stream connection, per site, per route, and per stream. The integration is disabled by default.
 
-CrowdSec decides _who_ should be stopped. BurrowGate decides _what that means_ for each site. A `ban` ends the request with HTTP 403. A `captcha` hands the visitor to that site's existing challenge chain - proof of work, Turnstile, hCaptcha, Snake, or whatever else is configured - so a suspected-but-unproven bad actor can still get through by proving they are real.
+CrowdSec decides _who_ should be stopped. BurrowGate decides _what that means_ for each site. A `ban` ends the request with HTTP 403. A `captcha` hands the visitor to that site's existing challenge chain (proof of work, Turnstile, hCaptcha, Snake, or whatever else is configured), so a suspected-but-unproven bad actor can still get through by proving they are real.
 
 ## How decisions are fetched
 
@@ -62,23 +62,23 @@ If CrowdSec runs in Docker on a shared network with BurrowGate, the Local API UR
 ### Connecting BurrowGate
 
 1. Open the **CrowdSec** dashboard tab and fill in:
-   - **Local API URL** - `http://127.0.0.1:8080` for the bundled profile, or wherever your Local API listens.
-   - **Bouncer API key** - the key from `cscli bouncers add`. It is encrypted at rest and never sent back to the browser.
+   - **Local API URL:** `http://127.0.0.1:8080` for the bundled profile, or wherever your Local API listens.
+   - **Bouncer API key:** the key from `cscli bouncers add`. It is encrypted at rest and never sent back to the browser.
 2. Click **Test connection** to confirm the Local API answers and accepts the key, then tick **Enabled** and **Save**.
 
-Enabling only starts loading decisions. Nothing is blocked until a site's policy says so - see [Per-site and per-route policy](#per-site-and-per-route-policy-http) and [TCP and UDP streams](#tcp-and-udp-streams).
+Enabling only starts loading decisions. Nothing is blocked until a site's policy says so. See [Per-site and per-route policy](#per-site-and-per-route-policy-http) and [TCP and UDP streams](#tcp-and-udp-streams).
 
 ### Settings
 
-| Setting                  | Default        | Notes                                                                                                                                                                                                     |
-| ------------------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Decision scopes**      | IP, Range      | Which scopes to request. Country and AS are matched against GeoIP data BurrowGate already resolves, so they cost nothing extra per request - but leave them off unless you actually issue such decisions. |
-| **Poll interval**        | 10 seconds     | How often to pull changes. CrowdSec's own documented default.                                                                                                                                             |
-| **Full resync interval** | 1800 seconds   | How often to reload everything instead of applying a delta.                                                                                                                                               |
-| **Request timeout**      | 5000 ms        | Per-poll timeout. Off the request path, so it can be generous.                                                                                                                                            |
-| **Verify TLS**           | On             | Only applies to an `https://` Local API. Turn off for a self-signed certificate.                                                                                                                          |
-| **Unknown remediations** | Treat as a ban | What to do with a remediation that is neither `ban` nor `captcha`, such as `throttle`. Can also be treated as a captcha, or ignored.                                                                      |
-| **Alert after**          | 15 minutes     | Raise a notification once the Local API has been unreachable this long. `0` disables it. See [Notifications](NOTIFICATIONS.md).                                                                           |
+| Setting                  | Default        | Notes                                                                                                                                                                                                    |
+| ------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Decision scopes**      | IP, Range      | Which scopes to request. Country and AS are matched against GeoIP data BurrowGate already resolves, so they cost nothing extra per request, but leave them off unless you actually issue such decisions. |
+| **Poll interval**        | 10 seconds     | How often to pull changes. CrowdSec's own documented default.                                                                                                                                            |
+| **Full resync interval** | 1800 seconds   | How often to reload everything instead of applying a delta.                                                                                                                                              |
+| **Request timeout**      | 5000 ms        | Per-poll timeout. Off the request path, so it can be generous.                                                                                                                                           |
+| **Verify TLS**           | On             | Only applies to an `https://` Local API. Turn off for a self-signed certificate.                                                                                                                         |
+| **Unknown remediations** | Treat as a ban | What to do with a remediation that is neither `ban` nor `captcha`, such as `throttle`. Can also be treated as a captcha, or ignored.                                                                     |
+| **Alert after**          | 15 minutes     | Raise a notification once the Local API has been unreachable this long. `0` disables it. See [Notifications](NOTIFICATIONS.md).                                                                          |
 
 Environment variables, for operators who need them:
 
@@ -95,23 +95,23 @@ Open a site and select **CrowdSec**. Each remediation is configured separately:
 
 **Ban decisions**
 
-- **Disabled** - ignore them entirely on this site.
-- **Monitor** - record matches in Recent traffic without changing the outcome.
-- **Block** - reject with HTTP 403 and the error code `crowdsec_blocked`.
+- **Disabled:** ignore them entirely on this site.
+- **Monitor:** record matches in Recent traffic without changing the outcome.
+- **Block:** reject with HTTP 403 and the error code `crowdsec_blocked`.
 
 **AppSec inspection**
 
-- **Disabled** - do not send this site's requests to AppSec.
-- **Identify only** - inspect and record the verdict without acting on it.
-- **Identify and block** - refuse what AppSec rejects. See [AppSec](#appsec-the-crowdsec-waf).
+- **Disabled:** do not send this site's requests to AppSec.
+- **Identify only:** inspect and record the verdict without acting on it.
+- **Identify and block:** refuse what AppSec rejects. See [AppSec](#appsec-the-crowdsec-waf).
 
 **Captcha decisions**
 
-- **Disabled** - ignore them.
-- **Monitor** - record matches without challenging anyone.
-- **Challenge** - send the visitor through the site's challenge chain. This applies even on a route whose access mode is bypass, since that is the point of the decision.
+- **Disabled:** ignore them.
+- **Monitor:** record matches without challenging anyone.
+- **Challenge:** send the visitor through the site's challenge chain. This applies even on a route whose access mode is bypass, since that is the point of the decision.
 
-**Every site starts in monitor mode**, including sites that already existed before the upgrade. Switching the integration on therefore changes nothing a visitor experiences - it just makes matches visible. That is deliberate: the community blocklist is large, and meeting it for the first time in blocking mode is a good way to lock out a legitimate user without understanding why. Watch Recent traffic for a while, then switch sites to Block or Challenge.
+**Every site starts in monitor mode**, including sites that already existed before the upgrade. Switching the integration on therefore changes nothing a visitor experiences. It just makes matches visible. That is deliberate: the community blocklist is large, and meeting it for the first time in blocking mode is a good way to lock out a legitimate user without understanding why. Watch Recent traffic for a while, then switch sites to Block or Challenge.
 
 Route policies inherit the site's policy or replace it outright with their own. Clearing a route's policy falls back to the site's.
 
@@ -141,11 +141,11 @@ Streams use a single **Allow** action for explicit IP/CIDR and ASN rules, with t
 
 Country rules and default actions do **not** override CrowdSec, on sites or on streams. Use a specific IP/CIDR or ASN allow rule for that. This matches how [network privacy](NETWORK_PRIVACY.md) behaves.
 
-Ordering within a request: BurrowGate's own network policy is evaluated first, so an explicit or default block still rejects the request before CrowdSec is consulted. CrowdSec is then evaluated ahead of bot policy, route blocks, request limits, and the managed WAF - a decision from a blocklist should not have to travel through the whole pipeline to be acted on.
+Ordering within a request: BurrowGate's own network policy is evaluated first, so an explicit or default block still rejects the request before CrowdSec is consulted. CrowdSec is then evaluated ahead of bot policy, route blocks, request limits, and the managed WAF. A decision from a blocklist should not have to travel through the whole pipeline to be acted on.
 
 ## Scope precedence
 
-When several decisions could cover one visitor, the most specific wins: an exact address beats a range, which beats an AS, which beats a country. If two decisions target the same value - say the community blocklist and a manual `cscli` ban on one address - the stronger remediation is enforced, and deleting it promotes the other rather than unblocking the address.
+When several decisions could cover one visitor, the most specific wins: an exact address beats a range, which beats an AS, which beats a country. If two decisions target the same value (say the community blocklist and a manual `cscli` ban on one address), the stronger remediation is enforced, and deleting it promotes the other rather than unblocking the address.
 
 ## High availability
 

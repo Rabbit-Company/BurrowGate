@@ -34,8 +34,8 @@ forwarded to the client or origin.
 
 ## Content-type filtering
 
-Only text-based content types are ever captured - binary bodies (images, video,
-archives, arbitrary `application/octet-stream`, ...) are never stored, regardless
+Only text-based content types are ever captured. Binary bodies (such as images, video,
+archives or arbitrary `application/octet-stream`) are never stored, regardless
 of configuration.
 
 Within that safety floor, each site and route also has its own list of allowed
@@ -51,7 +51,7 @@ set the content-type list to just `application/json`.
 
 An optional expiration date/time can be set alongside the size and content-type
 limits, site-wide or per route. Once it passes, capture behaves as if the mode
-were `disabled` - no code path needs to run to "turn it off," and no restart is
+were `disabled`. No code path needs to run to "turn it off," and no restart is
 required. This is meant for short, temporary investigations: enable capture with
 an expiration an hour or a day out, reproduce the issue, and let it lapse on its
 own.
@@ -64,7 +64,7 @@ period like any other request event.
 
 A response compressed with `gzip`, `deflate`, `br` (Brotli), or `zstd` is
 decompressed only for the copy being captured. The bytes actually sent to the
-client are always the original compressed representation, untouched - decoding
+client are always the original compressed representation, untouched. Decoding
 failures on the captured copy can never affect what's proxied. A body compressed
 with an unrecognized encoding, or a stream that turns out to be truncated or
 corrupt, is simply never captured rather than stored as garbage.

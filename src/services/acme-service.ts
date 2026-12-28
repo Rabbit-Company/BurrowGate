@@ -1,8 +1,10 @@
+import { lookup, resolveCname, resolveNs, resolveTxt, Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
+import { AcmeClient, AcmeError, generateKey, type Challenge, type KeyInput } from "@rabbit-company/acme";
 import { config } from "../config.ts";
 import { repository } from "../db/repository.ts";
 import type { AcmeAccountRecord, AcmeChallengeType, AcmeHttpChallengeRecord, SiteRecord } from "../types.ts";
-import { randomId, sha256Bytes, toBase64Url } from "../utils/crypto.ts";
+import { randomId } from "../utils/crypto.ts";
 import { recordCertificateEvent, saveCertificate, updateTlsSettings } from "./certificate-service.ts";
 import { dnsProviderAdapter } from "./dns-provider-service.ts";
 import { normalizeDnsName } from "./dns-01/rfc2136-adapter.ts";
@@ -16,25 +18,9 @@ export function siteCertificateIssuanceActive(siteId: string): boolean {
 	return issuanceLocks.has(siteId);
 }
 
-interface AcmeModule {
-	Client: new (options: Record<string, unknown>) => {
-		createAccount(data: Record<string, unknown>): Promise<unknown>;
-		updateAccount(data: Record<string, unknown>): Promise<unknown>;
-		getAccountUrl(): string;
-		auto(options: Record<string, unknown>): Promise<string>;
-	};
-	crypto: {
-		createPrivateEcdsaKey(): Promise<Uint8Array | Buffer>;
-		createCsr(data: Record<string, unknown>): Promise<[Uint8Array | Buffer, Uint8Array | Buffer]>;
-	};
-}
-
-async function acmeModule(): Promise<AcmeModule> {
-	return (await import("acme-client")) as unknown as AcmeModule;
-}
-
-function text(value: Uint8Array | Buffer): string {
-	return Buffer.from(value).toString("utf8");
+function pemText(key: KeyInput): string {
+	if (typeof key !== "string") throw new Error("The ACME client returned a private key that is not PEM text");
+	return key;
 }
 
 function errorMessage(error: unknown): string {
@@ -51,40 +37,105 @@ function validateAcmeHostname(site: SiteRecord): string {
 	return hostname;
 }
 
-async function clientFor(directoryUrl: string, email: string): Promise<{ client: InstanceType<AcmeModule["Client"]>; account: AcmeAccountRecord }> {
-	const acme = await acmeModule();
-	const existing = await repository.acmeAccount(directoryUrl);
-	if (existing) {
-		const client = new acme.Client({
-			directoryUrl,
-			accountKey: await decryptSecret(existing.encrypted_account_key),
-			...(existing.account_url ? { accountUrl: existing.account_url } : {}),
-		});
-		if (existing.email !== email) {
-			await client.updateAccount({ contact: [`mailto:${email}`] });
-			const updated = { ...existing, email, updated_at: Date.now() };
-			await repository.saveAcmeAccount(updated);
-			return { client, account: updated };
-		}
-		return { client, account: existing };
-	}
+const USER_AGENT = "BurrowGate";
+const HTTP_CHECK_ATTEMPTS = 3;
+const HTTP_CHECK_DELAY_MS = 2_000;
+const HTTP_CHECK_TIMEOUT_MS = 10_000;
 
-	const keyPem = text(await acme.crypto.createPrivateEcdsaKey());
-	const client = new acme.Client({ directoryUrl, accountKey: keyPem });
-	await client.createAccount({ termsOfServiceAgreed: true, contact: [`mailto:${email}`] });
+const AUTHORITATIVE_TIMEOUT_MS = 3_000;
+const MISSING_RECORD_CODES = new Set(["ENODATA", "ENOTFOUND"]);
+
+async function authoritativeServers(name: string): Promise<string[]> {
+	const labels = name.replace(/\.$/u, "").split(".");
+	for (let index = 0; index < labels.length - 1; index++) {
+		const hosts = await resolveNs(labels.slice(index).join(".")).catch(() => [] as string[]);
+		if (hosts.length === 0) continue;
+		const addresses = (await Promise.all(hosts.map((host) => lookup(host, { all: true }).catch(() => [])))).flat().map((entry) => entry.address);
+		return [...new Set(addresses)];
+	}
+	return [];
+}
+
+async function txtFromServer(address: string, name: string): Promise<string[] | null> {
+	const resolver = new Resolver({ timeout: AUTHORITATIVE_TIMEOUT_MS, tries: 1 });
+	resolver.setServers([address]);
+	try {
+		return (await resolver.resolveTxt(name)).map((parts) => parts.join(""));
+	} catch (error) {
+		return MISSING_RECORD_CODES.has((error as { code?: string }).code ?? "") ? [] : null;
+	}
+}
+
+async function challengeTxtRecords(name: string): Promise<string[]> {
+	const target = (await resolveCname(name).catch(() => [] as string[]))[0] ?? name;
+	const servers = await authoritativeServers(target);
+	if (servers.length === 0) return (await resolveTxt(target)).map((parts) => parts.join(""));
+	const answers = (await Promise.all(servers.map((address) => txtFromServer(address, target)))).filter((answer): answer is string[] => answer !== null);
+	if (answers.length === 0) throw new Error(`No authoritative name server for ${target} answered`);
+	return answers[0]!.filter((value) => answers.every((answer) => answer.includes(value)));
+}
+
+async function verifyHttpChallenge(hostname: string, token: string, keyAuthorization: string): Promise<void> {
+	const url = `http://${hostname}/.well-known/acme-challenge/${token}`;
+	let problem = "";
+	for (let attempt = 0; attempt < HTTP_CHECK_ATTEMPTS; attempt++) {
+		if (attempt > 0) await Bun.sleep(HTTP_CHECK_DELAY_MS);
+		try {
+			const response = await fetch(url, { signal: AbortSignal.timeout(HTTP_CHECK_TIMEOUT_MS) });
+			const body = (await response.text()).trim();
+			if (response.ok && body === keyAuthorization) return;
+			problem = response.ok ? "it answered with a different value" : `it answered HTTP ${response.status}`;
+		} catch (error) {
+			problem = errorMessage(error);
+		}
+	}
+	throw new Error(
+		`BurrowGate could not reach its own HTTP-01 challenge at ${url}: ${problem}. Check that port 80 reaches BurrowGate, or set BG_ACME_SKIP_INTERNAL_CHALLENGE_VERIFICATION=true when the server cannot reach its own public address`,
+	);
+}
+
+async function createAccount(directoryUrl: string, email: string): Promise<AcmeClient> {
+	const keyPem = await generateKey();
+	const client = new AcmeClient({ directoryUrl, accountKey: keyPem, userAgent: USER_AGENT });
+	const created = await client.createAccount({ termsOfServiceAgreed: true, contact: [email] });
+	const previous = await repository.acmeAccount(directoryUrl);
 	const now = Date.now();
 	const account: AcmeAccountRecord = {
-		id: randomId("acme_account"),
+		id: previous?.id ?? randomId("acme_account"),
 		directory_url: directoryUrl,
 		email,
-		account_url: client.getAccountUrl(),
+		account_url: created.url,
 		encrypted_account_key: await encryptSecret(keyPem),
 		terms_accepted_at: now,
-		created_at: now,
+		created_at: previous?.created_at ?? now,
 		updated_at: now,
 	};
 	await repository.saveAcmeAccount(account);
-	return { client, account };
+	return client;
+}
+
+async function clientFor(directoryUrl: string, email: string): Promise<AcmeClient> {
+	const existing = await repository.acmeAccount(directoryUrl);
+	if (!existing) return await createAccount(directoryUrl, email);
+
+	const client = new AcmeClient({
+		directoryUrl,
+		accountKey: await decryptSecret(existing.encrypted_account_key),
+		userAgent: USER_AGENT,
+		...(existing.account_url ? { accountUrl: existing.account_url } : {}),
+	});
+	let account = existing;
+	if (!account.account_url) {
+		const found = await client.findAccount();
+		account = { ...account, account_url: found.url, updated_at: Date.now() };
+		await repository.saveAcmeAccount(account);
+	}
+	if (account.email !== email) {
+		await client.updateAccount([email]);
+		account = { ...account, email, updated_at: Date.now() };
+		await repository.saveAcmeAccount(account);
+	}
+	return client;
 }
 
 export async function issueLetsEncryptCertificate(
@@ -151,62 +202,62 @@ export async function issueLetsEncryptCertificate(
 			dnsProviderId,
 		});
 
-		const acme = await acmeModule();
-		const { client } = await clientFor(directoryUrl, email);
-		const [certificateKey, certificateCsr] = await acme.crypto.createCsr({ commonName: hostname, altNames: [hostname] });
-		const certificatePem = await client.auto({
-			csr: certificateCsr,
-			email,
-			termsOfServiceAgreed: true,
-			challengePriority: [challengeType],
-			skipChallengeVerification: config.acme.skipInternalChallengeVerification,
-			challengeCreateFn: async (authorization: any, challenge: any, keyAuthorization: string) => {
-				const challengeHostname = String(authorization.identifier?.value ?? "").toLowerCase();
-				if (challengeHostname !== hostname) throw new Error("ACME authorization hostname does not match the site hostname");
-				if (challenge.type === "http-01") {
-					const now = Date.now();
-					const record: AcmeHttpChallengeRecord = {
-						token: String(challenge.token),
-						site_id: site.id,
-						hostname,
-						key_authorization: keyAuthorization,
-						created_at: now,
-						expires_at: now + config.acme.challengeTtlSeconds * 1_000,
-					};
-					await repository.saveAcmeChallenge(record);
-					await recordCertificateEvent(site.id, existingCertificate?.id ?? null, "info", "Published HTTP-01 challenge", { hostname, token: record.token });
-					return;
-				}
-				if (challenge.type === "dns-01") {
+		const replaces =
+			input.renewal && existingCertificate?.source === "letsencrypt" && existingCertificate.certificate_pem ? existingCertificate.certificate_pem : undefined;
+		const verify = !config.acme.skipInternalChallengeVerification;
+		const issue = (client: AcmeClient) =>
+			client.issue({
+				identifiers: [hostname],
+				challengeTypes: [challengeType],
+				...(replaces && { replaces }),
+				...(challengeType === "dns-01" && verify && { checkDns: { resolveTxt: challengeTxtRecords } }),
+				setChallenge: async (challenge: Challenge) => {
+					if (challenge.identifier.toLowerCase() !== hostname) throw new Error("ACME authorization hostname does not match the site hostname");
+					if (challenge.type === "http-01") {
+						const now = Date.now();
+						const record: AcmeHttpChallengeRecord = {
+							token: challenge.token,
+							site_id: site.id,
+							hostname,
+							key_authorization: challenge.keyAuthorization,
+							created_at: now,
+							expires_at: now + config.acme.challengeTtlSeconds * 1_000,
+						};
+						await repository.saveAcmeChallenge(record);
+						await recordCertificateEvent(site.id, existingCertificate?.id ?? null, "info", "Published HTTP-01 challenge", { hostname, token: record.token });
+						if (verify) await verifyHttpChallenge(hostname, challenge.token, challenge.keyAuthorization);
+						return;
+					}
 					if (!dnsProvider) throw new Error("A DNS provider is required for DNS-01 issuance");
 					const recordName = `_acme-challenge.${normalizeDnsName(hostname)}`;
-					const value = toBase64Url(await sha256Bytes(keyAuthorization));
-					await dnsProviderAdapter(dnsProvider.type).createTxtRecord(dnsProvider.config_json, recordName, value);
+					await dnsProviderAdapter(dnsProvider.type).createTxtRecord(dnsProvider.config_json, recordName, challenge.value);
 					await recordCertificateEvent(site.id, existingCertificate?.id ?? null, "info", "Published DNS-01 TXT record", { hostname, recordName });
-					return;
-				}
-				throw new Error(`Unsupported ACME challenge type: ${challenge.type}`);
-			},
-			challengeRemoveFn: async (authorization: any, challenge: any, keyAuthorization: string) => {
-				if (challenge.type === "http-01") {
-					await repository.deleteAcmeChallenge(String(challenge.token));
-					return;
-				}
-				if (challenge.type === "dns-01") {
+				},
+				clearChallenge: async (challenge: Challenge) => {
+					if (challenge.type === "http-01") {
+						await repository.deleteAcmeChallenge(challenge.token);
+						return;
+					}
 					if (!dnsProvider) return;
-					const challengeHostname = String(authorization.identifier?.value ?? "").toLowerCase();
-					const recordName = `_acme-challenge.${normalizeDnsName(challengeHostname)}`;
-					const value = toBase64Url(await sha256Bytes(keyAuthorization));
-					await dnsProviderAdapter(dnsProvider.type).deleteTxtRecord(dnsProvider.config_json, recordName, value);
-				}
-			},
-		});
+					const recordName = `_acme-challenge.${normalizeDnsName(challenge.identifier)}`;
+					await dnsProviderAdapter(dnsProvider.type).deleteTxtRecord(dnsProvider.config_json, recordName, challenge.value);
+				},
+			});
+
+		let issued: Awaited<ReturnType<typeof issue>>;
+		try {
+			issued = await issue(await clientFor(directoryUrl, email));
+		} catch (error) {
+			if (!(error instanceof AcmeError) || error.code !== "accountDoesNotExist") throw error;
+			Logger.warn("The stored ACME account no longer exists, creating a new one", { siteId: site.id, directoryUrl });
+			issued = await issue(await createAccount(directoryUrl, email));
+		}
 
 		const certificate = await saveCertificate({
 			site,
 			source: "letsencrypt",
-			certificatePem,
-			privateKeyPem: text(certificateKey),
+			certificatePem: issued.certificate,
+			privateKeyPem: pemText(issued.privateKey),
 			lastAttemptAt: attemptedAt,
 		});
 		storedCertificateId = certificate.id;

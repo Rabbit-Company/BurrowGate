@@ -6,23 +6,27 @@ BurrowGate supports OpenID Connect (OIDC) single sign-on for two independent acc
 | ------------------------- | ------------------------------------------- | ----------------------------------------------------------- |
 | Who signs in              | BurrowGate administrators/members           | End users of one protected site                             |
 | Scope                     | One instance-wide identity provider         | One identity provider per site                              |
-| Settings location         | Dashboard header → key icon                 | Site → Access List tab                                      |
+| Settings location         | Dashboard header, key icon                  | Site, Access List tab                                       |
 | Settings API              | `GET/PUT /_burrowgate/api/admin/sso`        | `GET/PUT /_burrowgate/api/admin/access-list/sso?siteId=...` |
 | Login route               | `/_burrowgate/admin/login/sso`              | `/_burrowgate/access/login/sso`                             |
 | Callback route            | `/_burrowgate/admin/sso/callback`           | `/_burrowgate/access/sso/callback`                          |
 | Back-channel logout route | `/_burrowgate/admin/sso/backchannel-logout` | `/_burrowgate/access/sso/backchannel-logout`                |
 
-SAML is not supported. Configure a generic OIDC application at the identity provider (Authentik, Keycloak, Authelia, Microsoft ADFS, Azure/Entra ID, Okta, Duo, ...) and use its issuer URL, client ID, and client secret.
+SAML is not supported. Configure a generic OIDC application at the identity provider, such as Authentik, Keycloak, Authelia, Microsoft ADFS, Entra ID, Okta or Duo, and use its issuer URL, client ID, and client secret.
 
 ## How it works
 
-1. BurrowGate fetches `<issuer>/.well-known/openid-configuration` to discover the authorization, token, and JWKS endpoints.
+BurrowGate uses [`@rabbit-company/oidc`](https://github.com/Rabbit-Company/OIDC-JS) for the OpenID Connect protocol.
+
+1. BurrowGate fetches `<issuer>/.well-known/openid-configuration` to discover the authorization, token, JWKS, and userinfo endpoints, and checks that the document names the configured issuer.
 2. The login button starts an authorization-code flow with PKCE (S256), a random `state`, and a random `nonce`.
-3. On callback, BurrowGate exchanges the code for an ID token, verifies its signature against the provider's published JWKS, and checks the issuer, audience, and nonce.
-4. The verified `sub` (subject) claim is the durable identity key. On first login, BurrowGate looks for an existing local account with a matching email and links it; otherwise it provisions a new account using the ID token's `email` claim as the username.
+3. On callback, BurrowGate checks the `iss` parameter when the provider sends one, exchanges the code for an ID token (sending the client secret in the request body, `client_secret_post`), verifies its signature against the provider's published JWKS, and checks the issuer, audience, expiry, and nonce. It then reads the userinfo endpoint when the provider has one, so providers that leave `email` out of the ID token still work.
+4. The verified `sub` (subject) claim is the durable identity key. On first login, BurrowGate looks for an existing local account with a matching email and links it. Otherwise it provisions a new account using the ID token's `email` claim as the username.
 5. A normal BurrowGate session is issued exactly as it would be after a password + two-factor login. SSO only replaces the credential-verification step.
 
-The provider must return an `email` claim; BurrowGate has no other stable identifier to name new accounts.
+The provider must return an `email` claim, in the ID token or from the userinfo endpoint, because BurrowGate has no other stable identifier to name new accounts.
+
+The issuer and BurrowGate's callback address must use HTTPS. Plain HTTP is accepted only for loopback addresses such as `127.0.0.1`, for local testing. Over plain HTTP the authorization code and the session cookie could be read on the way.
 
 ## Provisioning
 

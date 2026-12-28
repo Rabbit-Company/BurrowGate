@@ -15,7 +15,7 @@ Switching to the **Traffic**, **Sessions**, or **Bandwidth** tab automatically s
 
 ## What is counted
 
-For HTTP, BurrowGate counts body chunks as they pass through the proxy. Compressed origin responses stay compressed, so the compressed representation delivered to the browser is counted. For WebSockets, it counts application message payloads in both directions. Only proxied application traffic is included; dashboard, challenge, access-login, generated error responses, and other BurrowGate control-plane responses are not included.
+For HTTP, BurrowGate counts body chunks as they pass through the proxy. Compressed origin responses stay compressed, so the compressed representation delivered to the browser is counted. For WebSockets, it counts application message payloads in both directions. Only proxied application traffic is included. Dashboard, challenge, access-login, generated error responses, and other BurrowGate control-plane responses are not included.
 
 The counters intentionally exclude HTTP headers, WebSocket framing, TCP/IP overhead, TLS overhead, retransmissions, and WebSocket compression effects. They are therefore stable per-site application-bandwidth measurements, not exact network-interface or hosting-provider billing counters.
 

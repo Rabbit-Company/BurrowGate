@@ -1,11 +1,11 @@
 # API tokens
 
-Any signed-in user can create tokens in **Account -> API tokens**. Give each integration a separate name and copy the token when it is created: the plaintext is shown only once. Choose 30 days, 90 days, one year, or no expiry. Revoke a token from the same panel. Replace an expiring token in the integration before revoking the old one.
+Any signed-in user can create tokens in **Account, API tokens**. Give each integration a separate name and copy the token when it is created: the plaintext is shown only once. Choose 30 days, 90 days, one year, or no expiry. Revoke a token from the same panel. Replace an expiring token in the integration before revoking the old one.
 
 There are two scopes:
 
-- **Full access** (`bgat_` prefix) - authenticates as the creating user, exactly as if they were signed in through the dashboard. It can call every admin API endpoint the user's own account can reach, with that same user's own site and stream permissions - a "member" account limited to one site gets a token limited to that one site; nothing is elevated. Any enabled user, administrator or member, can create one for themself.
-- **Read-only monitoring** (`bgro_` prefix, fixed `monitoring:read` scope) - can only read aggregate metrics for all sites and the system, described below. Only administrators can create this scope.
+- **Full access** (`bgat_` prefix): authenticates as the creating user, exactly as if they were signed in through the dashboard. It can call every admin API endpoint the user's own account can reach, with that same user's own site and stream permissions. A "member" account limited to one site gets a token limited to that one site, and nothing is elevated. Any enabled user, administrator or member, can create one for themself.
+- **Read-only monitoring** (`bgro_` prefix, fixed `monitoring:read` scope): can only read aggregate metrics for all sites and the system, described below. Only administrators can create this scope.
 
 BurrowGate stores only a SHA-256 hash of a cryptographically random 256-bit secret, never the plaintext. Creation and revocation are audited without the secret. Only the owner can list or revoke their own tokens. A token stops authenticating the moment its owner is disabled or deleted (and, for the monitoring scope specifically, if the owner loses the administrator role).
 
@@ -13,13 +13,13 @@ These admin API token types are separate from visitor sessions, access-list user
 
 ## Full-access tokens
 
-Send a full-access token in the `Authorization: Bearer bgat_...` header against the normal dashboard API (`/_burrowgate/api/admin/...`) - the same endpoints and paths the admin dashboard itself calls. There is no separate "public" API surface: a full-access token is a drop-in replacement for a session cookie.
+Send a full-access token in the `Authorization: Bearer bgat_...` header against the normal dashboard API (paths under `/_burrowgate/api/admin/`), the same endpoints and paths the admin dashboard itself calls. There is no separate "public" API surface: a full-access token is a drop-in replacement for a session cookie.
 
 BurrowGate rejects requests that present a `bgat_` credential outside `/_burrowgate/api/admin/...`, and strips BurrowGate API-token prefixes from any request headers built for a protected origin as defense in depth. This prevents an accidentally misdirected admin credential from being disclosed to an upstream application.
 
 Two things work differently than a browser session:
 
-- **No CSRF header required.** The dashboard's CSRF check (same-origin plus a custom header) exists to stop a browser from replaying a signed-in user's cookie cross-site. It doesn't apply to an explicit bearer token, which a browser can't forge on a script's behalf - so a full-access token can call mutating endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) without `Origin` matching the dashboard host or the `X-BurrowGate-Admin` header.
+- **No CSRF header required.** The dashboard's CSRF check (same-origin plus a custom header) exists to stop a browser from replaying a signed-in user's cookie cross-site. It doesn't apply to an explicit bearer token, which a browser can't forge on a script's behalf, so a full-access token can call mutating endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) without `Origin` matching the dashboard host or the `X-BurrowGate-Admin` header.
 - **Works across HA replicas.** A mutation sent to a replica node is forwarded to the primary with the bearer token intact, the same way a session cookie is forwarded.
 
 Because the token carries the real owner's role and permissions, everything else about authorization is unchanged: administrator-only endpoints (user management, DNS providers, firewall sync, HA cluster admin, and so on) still require the owning account to be an administrator, and site/stream-scoped endpoints still check that account's own per-site/per-stream permission level.
@@ -81,7 +81,7 @@ curl --fail 'https://gate.example.com/_burrowgate/api/v1/monitoring?view=traffic
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
 | `view`           | `overview`, `traffic`, `blocked`, `bandwidth`, `cache`, `protection`, `latency`, `geography`, `paths`, `referrers`, `cpu`, `memory`, `disk`, `network` | `overview` |
 | `hours`          | Whole number, `1` to `8784` (366 days)                                                                                                                 | `24`       |
-| `metric`         | `requests` or `uniqueIps`; applies to traffic, geography, paths, and referrers                                                                         | `requests` |
+| `metric`         | `requests` or `uniqueIps`, applies to traffic, geography, paths, and referrers                                                                         | `requests` |
 | `siteId`         | ID from the sites endpoint (omit for all sites)                                                                                                        | All sites  |
 | `pathPrefix`     | Absolute path, matching it and everything beneath it                                                                                                   | Whole site |
 | `path`           | Absolute path, matching that one page only                                                                                                             | Whole site |
@@ -101,7 +101,7 @@ Both apply only to views backed by `request_events`. The `bandwidth` view and th
 
 The response echoes `pathPrefix`, `path` and `successfulOnly` as applied. **Verify the echo.** A gateway older than these parameters ignores them and answers for the whole site, which for a multi-tenant caller means handing one tenant everyone else's numbers. Comparing the echo against what you asked for is how you tell that apart from success.
 
-The version 1 response includes `schemaVersion`, `view`, `metric`, `title`, `scope`, `pathPrefix`, `path`, `successfulOnly`, `unit`, `hours`, `generatedAt`, `from`, `to`, `bucketSeconds`, `hasData`, `maximum`, `stats`, `rows`, and `points`. The echoed `metric` lets clients verify that the requested aggregation was applied. Dates use ISO 8601 UTC. Each stat has a `label`, numeric or null `value`, and `unit`. Each point has a Unix millisecond `timestamp`, numeric or null `value`, and a normalized chart `height` (0–100). Series contain at most 49 intervals. Geography returns one row per country with at least one request in the range, ordered by the selected metric, each with `label` (the country code, such as `DE`) and `value`. The list is complete rather than truncated, so clients decide how many rows to show. Unknown locations use `ZZ`. Private-network locations use `XX`. Clients map these codes to display names.
+The version 1 response includes `schemaVersion`, `view`, `metric`, `title`, `scope`, `pathPrefix`, `path`, `successfulOnly`, `unit`, `hours`, `generatedAt`, `from`, `to`, `bucketSeconds`, `hasData`, `maximum`, `stats`, `rows`, and `points`. The echoed `metric` lets clients verify that the requested aggregation was applied. Dates use ISO 8601 UTC. Each stat has a `label`, numeric or null `value`, and `unit`. Each point has a Unix millisecond `timestamp`, numeric or null `value`, and a normalized chart `height` (0 to 100). Series contain at most 49 intervals. Geography returns one row per country with at least one request in the range, ordered by the selected metric, each with `label` (the country code, such as `DE`) and `value`. The list is complete rather than truncated, so clients decide how many rows to show. Unknown locations use `ZZ`. Private-network locations use `XX`. Clients map these codes to display names.
 
 `paths` and `referrers` are the exception to that completeness. Both group by a value visitors control, so a single crawler can mint millions of distinct ones. Each returns at most the top 100 rows by the selected metric. Their stats describe those rows rather than the whole site. In request mode, `Requests in top paths` is the sum of the returned rows rather than the site total, so these views will disagree with `overview` whenever the cap is reached. Unique-IP row values are distinct within each individual page, country, or referrer and must not be added together because the same address can appear in several rows. Use `overview` for totals, and narrow with `pathPrefix` to see further down the tail of one subtree.
 

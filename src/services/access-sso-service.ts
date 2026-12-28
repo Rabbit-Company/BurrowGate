@@ -3,16 +3,15 @@ import type { AccessUserRecord, SiteSsoSettingsRecord } from "../types.ts";
 import { randomToken, sha256Hex } from "../utils/crypto.ts";
 import { normalizeAccessUsername } from "./access-list-service.ts";
 import {
-	buildAuthorizationUrl,
-	discoverOidcConfig,
-	exchangeAuthorizationCode,
-	generatePkce,
-	invalidateOidcDiscoveryCache,
-	verifyBackchannelLogoutToken,
-	verifyIdToken,
+	checkOidcProvider,
+	finishOidcLogin,
+	forgetOidcIssuer,
+	startOidcLogin,
+	verifyOidcLogoutToken,
+	type PendingLogin,
 	type VerifiedOidcIdentity,
 } from "./oidc-service.ts";
-import { decryptSecret, encryptSecret } from "./secret-encryption-service.ts";
+import { encryptSecret } from "./secret-encryption-service.ts";
 
 export interface SiteSsoSettingsView {
 	enabled: boolean;
@@ -105,9 +104,9 @@ export async function updateSiteSsoSettings(siteId: string, input: SiteSsoSettin
 		} catch {
 			throw new Error("Issuer URL must be a valid URL");
 		}
-		await discoverOidcConfig(issuerUrl);
+		await checkOidcProvider(issuerUrl, clientId);
 	}
-	if (existing.issuer_url && existing.issuer_url !== issuerUrl) invalidateOidcDiscoveryCache(existing.issuer_url);
+	if (existing.issuer_url) forgetOidcIssuer(existing.issuer_url);
 	const updated: SiteSsoSettingsRecord = {
 		...existing,
 		enabled: enabled ? 1 : 0,
@@ -128,9 +127,7 @@ interface PendingAccessSso {
 	siteId: string;
 	sessionId: string;
 	returnPath: string;
-	nonce: string;
-	codeVerifier: string;
-	redirectUri: string;
+	login: PendingLogin;
 	expiresAt: number;
 }
 
@@ -144,14 +141,11 @@ function sweepPendingAccessSso(now: number): void {
 export async function beginAccessSsoLogin(siteId: string, sessionId: string, returnPath: string, redirectUri: string): Promise<string> {
 	const settings = await repository.ensureSiteSsoSettings(siteId);
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured for this site");
-	const document = await discoverOidcConfig(settings.issuer_url);
-	const state = randomToken();
-	const nonce = randomToken();
-	const pkce = await generatePkce();
+	const { url, pending } = await startOidcLogin(settings, redirectUri);
 	const now = Date.now();
 	sweepPendingAccessSso(now);
-	pendingAccessSso.set(state, { siteId, sessionId, returnPath, nonce, codeVerifier: pkce.verifier, redirectUri, expiresAt: now + PENDING_SSO_TTL_MS });
-	return buildAuthorizationUrl(document, { clientId: settings.client_id, redirectUri, scope: settings.scopes, state, nonce, codeChallenge: pkce.challenge });
+	pendingAccessSso.set(pending.state, { siteId, sessionId, returnPath, login: pending, expiresAt: now + PENDING_SSO_TTL_MS });
+	return url;
 }
 
 async function resolveOrProvisionAccessUser(siteId: string, identity: VerifiedOidcIdentity): Promise<AccessUserRecord> {
@@ -198,7 +192,8 @@ export interface AccessSsoLoginResult {
 	sid: string | null;
 }
 
-export async function completeAccessSsoLogin(siteId: string, sessionId: string, code: string, state: string): Promise<AccessSsoLoginResult> {
+export async function completeAccessSsoLogin(siteId: string, sessionId: string, callback: URLSearchParams): Promise<AccessSsoLoginResult> {
+	const state = callback.get("state") ?? "";
 	const pending = pendingAccessSso.get(state);
 	if (!pending || pending.expiresAt <= Date.now() || pending.siteId !== siteId || pending.sessionId !== sessionId)
 		throw new Error("The sign-in attempt expired. Try again.");
@@ -207,17 +202,7 @@ export async function completeAccessSsoLogin(siteId: string, sessionId: string, 
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id || !settings.client_secret_encrypted) {
 		throw new Error("Single sign-on is not configured for this site");
 	}
-	const document = await discoverOidcConfig(settings.issuer_url);
-	const clientSecret = await decryptSecret(settings.client_secret_encrypted);
-	const tokens = await exchangeAuthorizationCode(document, {
-		clientId: settings.client_id,
-		clientSecret,
-		code,
-		redirectUri: pending.redirectUri,
-		codeVerifier: pending.codeVerifier,
-	});
-	if (!tokens.id_token) throw new Error("The identity provider did not return an ID token");
-	const identity = await verifyIdToken(document, tokens.id_token, settings.client_id, pending.nonce);
+	const identity = await finishOidcLogin(settings, pending.login, callback);
 	const user = await resolveOrProvisionAccessUser(siteId, identity);
 	if (user.enabled !== 1) throw new Error("This account is disabled");
 	return { user, returnPath: pending.returnPath, sid: identity.sid };
@@ -226,8 +211,7 @@ export async function completeAccessSsoLogin(siteId: string, sessionId: string, 
 export async function handleAccessBackchannelLogout(siteId: string, logoutToken: string): Promise<void> {
 	const settings = await repository.ensureSiteSsoSettings(siteId);
 	if (settings.enabled !== 1 || !settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured for this site");
-	const document = await discoverOidcConfig(settings.issuer_url);
-	const { subject, sid } = await verifyBackchannelLogoutToken(document, logoutToken, settings.client_id);
+	const { subject, sid } = await verifyOidcLogoutToken(settings, logoutToken);
 	const now = Date.now();
 	let revoked = 0;
 	if (sid) revoked = await repository.revokeAccessSessionsBySsoSid(siteId, sid, now);

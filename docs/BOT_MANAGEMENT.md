@@ -18,7 +18,7 @@ The catalog separates **AI Crawler**, **AI Search**, **AI Assistant**, **Search 
 
 ## Policy behavior
 
-Open **Sites**, edit a site, and use its **Bots** tab to select bots that should receive HTTP 403. Categories can be blocked as a group or expanded to choose individual bots. Identification and metrics are always active; the checkboxes control blocking only.
+Open **Sites**, edit a site, and use its **Bots** tab to select bots that should receive HTTP 403. Categories can be blocked as a group or expanded to choose individual bots. Identification and metrics are always active, and the checkboxes control blocking only.
 
 A route policy can inherit the site's blocked-bot list or replace it with a route-specific list. Replacement makes both narrow exceptions and stricter paths possible. For example, a site can block GPTBot generally while `/public-docs/**` uses an empty route override to allow it.
 

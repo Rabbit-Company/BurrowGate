@@ -118,7 +118,7 @@ Available placeholders:
 
 Optional placeholders render as an empty string when the error does not provide a value.
 
-Use **Reset template** to restore the BurrowGate default template. The reset changes the editor contents; save the site to apply it.
+Use **Reset template** to restore the BurrowGate default template. The reset changes the editor contents. Save the site to apply it.
 
 ## Security
 

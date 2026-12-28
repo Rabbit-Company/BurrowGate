@@ -1,24 +1,11 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
-import { randomToken, sha256Bytes, toBase64Url } from "../utils/crypto.ts";
+import { OidcClient, OidcError, type OidcIdentity, type PendingLogin, type ReplayStore } from "@rabbit-company/oidc";
+import { decryptSecret } from "./secret-encryption-service.ts";
 
-export interface OidcDiscoveryDocument {
-	issuer: string;
-	authorization_endpoint: string;
-	token_endpoint: string;
-	jwks_uri: string;
-	userinfo_endpoint?: string;
-}
-
-export interface PkcePair {
-	verifier: string;
-	challenge: string;
-}
-
-export interface TokenResponse {
-	id_token?: string;
-	access_token?: string;
-	token_type?: string;
-	expires_in?: number;
+export interface OidcProviderSettings {
+	issuer_url: string | null;
+	client_id: string | null;
+	client_secret_encrypted: string | null;
+	scopes: string;
 }
 
 export interface VerifiedOidcIdentity {
@@ -34,138 +21,127 @@ export interface BackchannelLogoutIdentity {
 	sid: string | null;
 }
 
-const DISCOVERY_CACHE_TTL_MS = 10 * 60_000;
-const discoveryCache = new Map<string, { document: OidcDiscoveryDocument; expiresAt: number }>();
-const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+export type { PendingLogin };
 
-function normalizeIssuer(issuerUrl: string): string {
-	return issuerUrl.trim().replace(/\/+$/u, "");
+const MAX_CLIENTS = 64;
+const MAX_LOGOUT_TOKENS = 10_000;
+const MAX_DISCOVERY_DOCUMENTS = 32;
+const DISCOVERY_TTL_MS = 10 * 60_000;
+const DISCOVERY_SUFFIX = "/.well-known/openid-configuration";
+const VERIFY_ONLY_REDIRECT_URI = "http://127.0.0.1/_burrowgate/sso/callback";
+const clients = new Map<string, OidcClient>();
+const usedLogoutTokens = new Map<string, number>();
+const discoveryDocuments = new Map<string, { body: string; expiresAt: number }>();
+
+async function sharedFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+	const url = input instanceof Request ? input.url : String(input);
+	if (input instanceof Request || (init?.method ?? "GET").toUpperCase() !== "GET" || !url.endsWith(DISCOVERY_SUFFIX)) return fetch(input, init);
+	const cached = discoveryDocuments.get(url);
+	if (cached && cached.expiresAt > Date.now()) return new Response(cached.body, { status: 200, headers: { "content-type": "application/json" } });
+	const response = await fetch(input, init);
+	if (response.status !== 200) return response;
+	const body = await response.text();
+	discoveryDocuments.delete(url);
+	if (discoveryDocuments.size >= MAX_DISCOVERY_DOCUMENTS) discoveryDocuments.delete(discoveryDocuments.keys().next().value!);
+	discoveryDocuments.set(url, { body, expiresAt: Date.now() + DISCOVERY_TTL_MS });
+	return new Response(body, { status: 200, headers: { "content-type": response.headers.get("content-type") ?? "application/json" } });
 }
 
-export async function discoverOidcConfig(issuerUrl: string): Promise<OidcDiscoveryDocument> {
-	const normalized = normalizeIssuer(issuerUrl);
-	const cached = discoveryCache.get(normalized);
-	if (cached && cached.expiresAt > Date.now()) return cached.document;
-	let response: Response;
-	try {
-		response = await fetch(`${normalized}/.well-known/openid-configuration`);
-	} catch (error) {
-		throw new Error(`Unable to reach the identity provider: ${error instanceof Error ? error.message : "network error"}`);
-	}
-	if (!response.ok) throw new Error(`The identity provider's discovery document returned HTTP ${response.status}`);
-	const document = (await response.json()) as OidcDiscoveryDocument;
-	if (!document.issuer || !document.authorization_endpoint || !document.token_endpoint || !document.jwks_uri) {
-		throw new Error("The identity provider's discovery document is missing required fields");
-	}
-	discoveryCache.set(normalized, { document, expiresAt: Date.now() + DISCOVERY_CACHE_TTL_MS });
-	return document;
+const logoutReplayStore: ReplayStore = {
+	use(key, expiresAt) {
+		const now = Date.now();
+		for (const [entry, until] of usedLogoutTokens) if (until <= now) usedLogoutTokens.delete(entry);
+		const until = usedLogoutTokens.get(key);
+		if (until !== undefined && until > now) return false;
+		if (usedLogoutTokens.size >= MAX_LOGOUT_TOKENS) usedLogoutTokens.delete(usedLogoutTokens.keys().next().value!);
+		usedLogoutTokens.set(key, expiresAt);
+		return true;
+	},
+};
+
+function scopeList(scopes: string): string[] {
+	const list = scopes.split(/\s+/u).filter(Boolean);
+	return list.includes("openid") ? list : ["openid", ...list];
 }
 
-export function invalidateOidcDiscoveryCache(issuerUrl: string): void {
-	const normalized = normalizeIssuer(issuerUrl);
-	discoveryCache.delete(normalized);
-	jwksCache.delete(normalized);
-}
-
-function remoteJwks(document: OidcDiscoveryDocument): ReturnType<typeof createRemoteJWKSet> {
-	const normalized = normalizeIssuer(document.issuer);
-	let set = jwksCache.get(normalized);
-	if (!set) {
-		set = createRemoteJWKSet(new URL(document.jwks_uri));
-		jwksCache.set(normalized, set);
-	}
-	return set;
-}
-
-export async function generatePkce(): Promise<PkcePair> {
-	const verifier = randomToken(48);
-	const challenge = toBase64Url(await sha256Bytes(verifier));
-	return { verifier, challenge };
-}
-
-export function buildAuthorizationUrl(
-	document: OidcDiscoveryDocument,
-	params: { clientId: string; redirectUri: string; scope: string; state: string; nonce: string; codeChallenge: string },
-): string {
-	const url = new URL(document.authorization_endpoint);
-	url.searchParams.set("response_type", "code");
-	url.searchParams.set("client_id", params.clientId);
-	url.searchParams.set("redirect_uri", params.redirectUri);
-	url.searchParams.set("scope", params.scope);
-	url.searchParams.set("state", params.state);
-	url.searchParams.set("nonce", params.nonce);
-	url.searchParams.set("code_challenge", params.codeChallenge);
-	url.searchParams.set("code_challenge_method", "S256");
-	return url.href;
-}
-
-export async function exchangeAuthorizationCode(
-	document: OidcDiscoveryDocument,
-	params: { clientId: string; clientSecret: string; code: string; redirectUri: string; codeVerifier: string },
-): Promise<TokenResponse> {
-	const body = new URLSearchParams({
-		grant_type: "authorization_code",
-		code: params.code,
-		redirect_uri: params.redirectUri,
-		client_id: params.clientId,
-		client_secret: params.clientSecret,
-		code_verifier: params.codeVerifier,
+function buildClient(issuer: string, clientId: string, secret: string | null, scopes: string, redirectUri: string): OidcClient {
+	return new OidcClient({
+		issuer,
+		clientId,
+		...(secret ? { clientSecret: () => decryptSecret(secret) } : {}),
+		redirectUri,
+		scopes: scopeList(scopes),
+		tokenEndpointAuthMethod: secret ? "client_secret_post" : "none",
+		replayStore: logoutReplayStore,
+		fetch: sharedFetch,
 	});
-	let response: Response;
-	try {
-		response = await fetch(document.token_endpoint, {
-			method: "POST",
-			headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-			body,
-		});
-	} catch (error) {
-		throw new Error(`Unable to reach the identity provider's token endpoint: ${error instanceof Error ? error.message : "network error"}`);
-	}
-	if (!response.ok) throw new Error(`The identity provider rejected the sign-in (HTTP ${response.status})`);
-	return (await response.json()) as TokenResponse;
 }
 
-export async function verifyIdToken(document: OidcDiscoveryDocument, idToken: string, clientId: string, expectedNonce: string): Promise<VerifiedOidcIdentity> {
-	const { payload } = await jwtVerify(idToken, remoteJwks(document), { issuer: document.issuer, audience: clientId });
-	if (typeof payload.nonce !== "string" || payload.nonce !== expectedNonce) {
-		throw new Error("The identity provider returned an unexpected nonce");
+function clientFor(settings: OidcProviderSettings, redirectUri: string): OidcClient {
+	if (!settings.issuer_url || !settings.client_id) throw new Error("Single sign-on is not configured");
+	const key = JSON.stringify([settings.issuer_url, settings.client_id, settings.client_secret_encrypted, settings.scopes, redirectUri]);
+	let client = clients.get(key);
+	if (client) {
+		clients.delete(key);
+	} else {
+		client = buildClient(settings.issuer_url, settings.client_id, settings.client_secret_encrypted, settings.scopes, redirectUri);
+		if (clients.size >= MAX_CLIENTS) clients.delete(clients.keys().next().value!);
 	}
-	const subject = typeof payload.sub === "string" ? payload.sub : "";
-	if (!subject) throw new Error("The identity provider did not return a subject claim");
+	clients.set(key, client);
+	return client;
+}
+
+function friendlyError(error: unknown, fallback: string): Error {
+	if (error instanceof OidcError) return new Error(error.message);
+	return error instanceof Error ? error : new Error(fallback);
+}
+
+function verifiedIdentity(identity: OidcIdentity): VerifiedOidcIdentity {
 	return {
-		subject,
-		email: typeof payload.email === "string" ? payload.email.trim().toLowerCase() : null,
-		emailVerified: payload.email_verified === true,
-		name: typeof payload.name === "string" ? payload.name : null,
-		sid: typeof payload.sid === "string" ? payload.sid : null,
+		subject: identity.subject,
+		email: identity.email ? identity.email.trim().toLowerCase() : null,
+		emailVerified: identity.emailVerified,
+		name: identity.name,
+		sid: identity.sessionId,
 	};
 }
 
-const BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
-const LOGOUT_TOKEN_FRESHNESS_MS = 5 * 60_000;
-const usedLogoutTokenIds = new Map<string, number>();
-
-function sweepUsedLogoutTokenIds(now: number): void {
-	for (const [jti, expiresAt] of usedLogoutTokenIds) if (expiresAt <= now) usedLogoutTokenIds.delete(jti);
+export async function checkOidcProvider(issuerUrl: string, clientId: string): Promise<void> {
+	try {
+		await buildClient(issuerUrl, clientId, null, "openid", VERIFY_ONLY_REDIRECT_URI).metadata();
+	} catch (error) {
+		throw friendlyError(error, "Unable to reach the identity provider");
+	}
 }
 
-export async function verifyBackchannelLogoutToken(document: OidcDiscoveryDocument, logoutToken: string, clientId: string): Promise<BackchannelLogoutIdentity> {
-	const { payload } = await jwtVerify(logoutToken, remoteJwks(document), { issuer: document.issuer, audience: clientId });
-	if (payload.nonce !== undefined) throw new Error("Logout token must not contain a nonce claim");
-	const events = payload.events;
-	if (!events || typeof events !== "object" || !(BACKCHANNEL_LOGOUT_EVENT in events)) {
-		throw new Error("Logout token is missing the back-channel logout event claim");
+export function forgetOidcIssuer(issuerUrl: string): void {
+	for (const key of clients.keys()) if ((JSON.parse(key) as string[])[0] === issuerUrl) clients.delete(key);
+	discoveryDocuments.delete(`${issuerUrl.trim().replace(/\/+$/u, "")}${DISCOVERY_SUFFIX}`);
+}
+
+export async function startOidcLogin(settings: OidcProviderSettings, redirectUri: string): Promise<{ url: string; pending: PendingLogin }> {
+	try {
+		const started = await clientFor(settings, redirectUri).startLogin();
+		return { url: String(started.url), pending: started.pending };
+	} catch (error) {
+		throw friendlyError(error, "Unable to start single sign-on");
 	}
-	const subject = typeof payload.sub === "string" ? payload.sub : null;
-	const sid = typeof payload.sid === "string" ? payload.sid : null;
-	if (!subject && !sid) throw new Error("Logout token must contain a subject or session identifier");
-	const jti = typeof payload.jti === "string" ? payload.jti : null;
-	if (!jti) throw new Error("Logout token must contain a jti claim");
-	const iat = typeof payload.iat === "number" ? payload.iat * 1_000 : 0;
-	const now = Date.now();
-	if (!iat || Math.abs(now - iat) > LOGOUT_TOKEN_FRESHNESS_MS) throw new Error("Logout token is expired or not yet valid");
-	sweepUsedLogoutTokenIds(now);
-	if (usedLogoutTokenIds.has(jti)) throw new Error("Logout token has already been used");
-	usedLogoutTokenIds.set(jti, now + LOGOUT_TOKEN_FRESHNESS_MS);
-	return { subject, sid };
+}
+
+export async function finishOidcLogin(settings: OidcProviderSettings, pending: PendingLogin, callback: URLSearchParams): Promise<VerifiedOidcIdentity> {
+	try {
+		const { identity } = await clientFor(settings, pending.redirectUri).finishLogin(pending, callback);
+		return verifiedIdentity(identity);
+	} catch (error) {
+		throw friendlyError(error, "Single sign-on failed");
+	}
+}
+
+export async function verifyOidcLogoutToken(settings: OidcProviderSettings, logoutToken: string): Promise<BackchannelLogoutIdentity> {
+	try {
+		const request = await clientFor(settings, VERIFY_ONLY_REDIRECT_URI).verifyLogoutToken(logoutToken);
+		return { subject: request.subject, sid: request.sessionId };
+	} catch (error) {
+		throw friendlyError(error, "Unable to process logout token");
+	}
 }

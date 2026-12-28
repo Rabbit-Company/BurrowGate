@@ -10,7 +10,7 @@ Every site has one default access mode:
 - `challenge`: visitors need the site's challenge chain before proxy access.
 - `bypass`: requests are proxied without a browser challenge.
 
-The default can be changed in **Dashboard -> Sites -> Default access mode**.
+The default can be changed in **Dashboard, Sites, Default access mode**.
 
 ## Route matching
 
@@ -91,7 +91,7 @@ When the limit is exceeded, BurrowGate returns `429 Too Many Requests` with a
 - `Header value, otherwise IP`: useful for API keys. Header values are hashed before
   being used as limiter keys and are not stored in SQL. Use this only for a stable
   credential that the protected application validates. A client-controlled header
-  that accepts arbitrary values can be rotated to evade the counter; use IP identity
+  that accepts arbitrary values can be rotated to evade the counter, so use IP identity
   until BurrowGate gains a first-class API-key authentication provider.
 
 ## Counter scope
@@ -135,7 +135,7 @@ unprotected request classification.
 The site HTTP policy defines the default body-capture mode, maximum request/response
 sizes, allowed content types, and expiration. A route can inherit, enable, or disable
 capture and independently override every other value. A blank route value inherits
-the site value; `0` for a size explicitly disables capture for that direction.
+the site value, and `0` for a size explicitly disables capture for that direction.
 
 See [`BODY_CAPTURE.md`](BODY_CAPTURE.md) for size limits, content-type filtering,
 expiration, compressed-body handling, and the Recent Traffic detail view.

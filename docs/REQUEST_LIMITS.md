@@ -1,6 +1,6 @@
 # Request and form input limits
 
-Request limits put ceilings on what a client can send before the origin spends any memory on the request. They are set per site under **HTTP -> Request limits**, and route policies can inherit or override each one. Every numeric limit defaults to `0`, meaning unlimited.
+Request limits put ceilings on what a client can send before the origin spends any memory on the request. They are set per site under **HTTP, Request limits**, and route policies can inherit or override each one. Every numeric limit defaults to `0`, meaning unlimited.
 
 | Limit                           | Checked against                                                                                          | Response                                |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------- |

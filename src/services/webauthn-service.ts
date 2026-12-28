@@ -1,15 +1,17 @@
-import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
-import type {
-	AuthenticationResponseJSON,
-	AuthenticatorTransport,
-	PublicKeyCredentialCreationOptionsJSON,
-	PublicKeyCredentialRequestOptionsJSON,
-	RegistrationResponseJSON,
-} from "@simplewebauthn/server";
+import {
+	WebAuthn,
+	WebAuthnError,
+	type AuthenticationResponseJSON,
+	type CreationOptionsJSON,
+	type RegistrationResponseJSON,
+	type RequestOptionsJSON,
+	type Transport,
+} from "@rabbit-company/webauthn";
 import type { WebauthnDeviceType } from "../types.ts";
-import { fromBase64Url, sha256Hex, toBase64Url } from "../utils/crypto.ts";
+import { sha256Hex } from "../utils/crypto.ts";
 
 const RP_NAME = "BurrowGate";
+const KNOWN_TRANSPORTS = new Set<string>(["usb", "nfc", "ble", "smart-card", "hybrid", "internal"]);
 
 export interface WebauthnCredentialRef {
 	credentialId: string;
@@ -32,8 +34,25 @@ export interface VerifiedWebauthnRegistration {
 	backedUp: boolean;
 }
 
-function asTransports(value: string[]): AuthenticatorTransport[] {
-	return value as AuthenticatorTransport[];
+function relyingParty(rpID: string, origin = `https://${rpID}`): WebAuthn {
+	return new WebAuthn({ rpId: rpID, rpName: RP_NAME, origins: [origin] });
+}
+
+function isBase64Url(value: string): boolean {
+	return value.length > 0 && value.length % 4 !== 1 && /^[A-Za-z0-9_-]+$/u.test(value);
+}
+
+function descriptors(credentials: WebauthnCredentialRef[]): { id: string; transports: Transport[] }[] {
+	return credentials
+		.filter((credential) => isBase64Url(credential.credentialId))
+		.map((credential) => ({
+			id: credential.credentialId,
+			transports: credential.transports.filter((transport): transport is Transport => KNOWN_TRANSPORTS.has(transport)),
+		}));
+}
+
+function failure(error: unknown, fallback: string): Error {
+	return error instanceof WebAuthnError ? new Error(`${fallback}: ${error.message}`) : error instanceof Error ? error : new Error(fallback);
 }
 
 export async function buildRegistrationOptions(params: {
@@ -41,19 +60,13 @@ export async function buildRegistrationOptions(params: {
 	userId: string;
 	username: string;
 	excludeCredentials: WebauthnCredentialRef[];
-}): Promise<PublicKeyCredentialCreationOptionsJSON> {
-	return generateRegistrationOptions({
-		rpName: RP_NAME,
-		rpID: params.rpID,
-		userName: params.username,
-		userID: new TextEncoder().encode(params.userId),
-		attestationType: "none",
-		authenticatorSelection: { residentKey: "discouraged", userVerification: "discouraged" },
-		excludeCredentials: params.excludeCredentials.map((credential) => ({
-			id: credential.credentialId,
-			transports: asTransports(credential.transports),
-		})),
-	});
+}): Promise<CreationOptionsJSON> {
+	return relyingParty(params.rpID).registrationOptions({
+		user: { id: new TextEncoder().encode(params.userId), name: params.username },
+		excludeCredentials: descriptors(params.excludeCredentials),
+		residentKey: "discouraged",
+		userVerification: "discouraged",
+	}).options;
 }
 
 export async function verifyRegistration(params: {
@@ -62,39 +75,31 @@ export async function verifyRegistration(params: {
 	expectedOrigin: string;
 	expectedRPID: string;
 }): Promise<VerifiedWebauthnRegistration> {
-	const result = await verifyRegistrationResponse({
-		response: params.response,
-		expectedChallenge: params.expectedChallenge,
-		expectedOrigin: params.expectedOrigin,
-		expectedRPID: params.expectedRPID,
-		requireUserVerification: false,
-	});
-	if (!result.verified || !result.registrationInfo) throw new Error("Security key registration could not be verified");
-	const { credential, aaguid, credentialDeviceType, credentialBackedUp } = result.registrationInfo;
-	return {
-		credentialId: credential.id,
-		credentialIdHash: await sha256Hex(credential.id),
-		publicKey: toBase64Url(credential.publicKey),
-		signCount: credential.counter,
-		transports: credential.transports ?? [],
-		aaguid,
-		deviceType: credentialDeviceType,
-		backedUp: credentialBackedUp,
-	};
+	try {
+		const credential = await relyingParty(params.expectedRPID, params.expectedOrigin).verifyRegistration(params.response, {
+			challenge: params.expectedChallenge,
+			userVerification: "discouraged",
+		});
+		return {
+			credentialId: credential.id,
+			credentialIdHash: await sha256Hex(credential.id),
+			publicKey: credential.publicKey,
+			signCount: credential.signCount,
+			transports: credential.transports,
+			aaguid: credential.aaguid,
+			deviceType: credential.backupEligible ? "multiDevice" : "singleDevice",
+			backedUp: credential.backedUp,
+		};
+	} catch (error) {
+		throw failure(error, "Security key registration could not be verified");
+	}
 }
 
-export async function buildAuthenticationOptions(params: {
-	rpID: string;
-	allowCredentials: WebauthnCredentialRef[];
-}): Promise<PublicKeyCredentialRequestOptionsJSON> {
-	return generateAuthenticationOptions({
-		rpID: params.rpID,
+export async function buildAuthenticationOptions(params: { rpID: string; allowCredentials: WebauthnCredentialRef[] }): Promise<RequestOptionsJSON> {
+	return relyingParty(params.rpID).authenticationOptions({
+		allowCredentials: descriptors(params.allowCredentials),
 		userVerification: "discouraged",
-		allowCredentials: params.allowCredentials.map((credential) => ({
-			id: credential.credentialId,
-			transports: asTransports(credential.transports),
-		})),
-	});
+	}).options;
 }
 
 export async function verifyAuthentication(params: {
@@ -104,19 +109,14 @@ export async function verifyAuthentication(params: {
 	expectedRPID: string;
 	credential: StoredWebauthnCredential;
 }): Promise<{ newCounter: number }> {
-	const result = await verifyAuthenticationResponse({
-		response: params.response,
-		expectedChallenge: params.expectedChallenge,
-		expectedOrigin: params.expectedOrigin,
-		expectedRPID: params.expectedRPID,
-		credential: {
-			id: params.credential.credentialId,
-			publicKey: fromBase64Url(params.credential.publicKey),
-			counter: params.credential.signCount,
-			transports: asTransports(params.credential.transports),
-		},
-		requireUserVerification: false,
-	});
-	if (!result.verified) throw new Error("Security key verification failed");
-	return { newCounter: result.authenticationInfo.newCounter };
+	try {
+		const result = await relyingParty(params.expectedRPID, params.expectedOrigin).verifyAuthentication(params.response, {
+			challenge: params.expectedChallenge,
+			credential: { id: params.credential.credentialId, publicKey: params.credential.publicKey, signCount: params.credential.signCount },
+			userVerification: "discouraged",
+		});
+		return { newCounter: result.signCount };
+	} catch (error) {
+		throw failure(error, "Security key verification failed");
+	}
 }

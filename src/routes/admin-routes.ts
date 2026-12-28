@@ -428,7 +428,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		}
 		if (!cookieCanBeIssuedForRequest(ctx.req)) return htmlResponse(loginPage(insecureCookieConfigurationMessage(), await adminSsoLoginInfo()), 409);
 		try {
-			const { user, provisioned, sid } = await completeAdminSsoLogin(code, state, adminSsoBinding(ctx.req));
+			const { user, provisioned, sid } = await completeAdminSsoLogin(url.searchParams, adminSsoBinding(ctx.req));
 			const session = await createAdminSession(ctx.req, user.username, user.id, sid);
 			const actor: AuthenticatedAdmin = { id: user.id, username: user.username, role: user.role };
 			await recordAdminAudit({

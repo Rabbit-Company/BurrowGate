@@ -1,5 +1,27 @@
-import { encodeCBOR } from "@levischuck/tiny-cbor";
 import { toBase64Url } from "../../src/utils/crypto.ts";
+
+function cborHead(major: number, length: number): number[] {
+	if (length < 24) return [(major << 5) | length];
+	if (length < 0x100) return [(major << 5) | 24, length];
+	if (length < 0x10000) return [(major << 5) | 25, length >> 8, length & 0xff];
+	return [(major << 5) | 26, (length >>> 24) & 0xff, (length >>> 16) & 0xff, (length >>> 8) & 0xff, length & 0xff];
+}
+
+function encodeCBOR(value: unknown): Uint8Array {
+	if (typeof value === "number" && Number.isInteger(value)) {
+		return new Uint8Array(value >= 0 ? cborHead(0, value) : cborHead(1, -1 - value));
+	}
+	if (value instanceof Uint8Array) return concatBytes(new Uint8Array(cborHead(2, value.length)), value);
+	if (typeof value === "string") {
+		const bytes = new TextEncoder().encode(value);
+		return concatBytes(new Uint8Array(cborHead(3, bytes.length)), bytes);
+	}
+	if (value instanceof Map) {
+		const entries = [...value].flatMap(([key, entry]) => [encodeCBOR(key), encodeCBOR(entry)]);
+		return concatBytes(new Uint8Array(cborHead(5, value.size)), ...entries);
+	}
+	throw new Error("Unsupported CBOR value");
+}
 
 function concatBytes(...arrays: Uint8Array[]): Uint8Array {
 	const total = arrays.reduce((sum, array) => sum + array.length, 0);
@@ -69,7 +91,7 @@ export async function createVirtualAuthenticator(): Promise<VirtualAuthenticator
 		[-2, x],
 		[-3, y],
 	]);
-	const publicKeyCbor = encodeCBOR(coseKey as any);
+	const publicKeyCbor = encodeCBOR(coseKey);
 
 	async function sign(data: Uint8Array): Promise<Uint8Array> {
 		const raw = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keyPair.privateKey, data as any));

@@ -12,7 +12,7 @@ When access authentication is enabled, BurrowGate evaluates a request in this or
 4. Route rate limiting.
 5. The upstream proxy.
 
-The challenge is completed before a password is checked. Password attempts are additionally limited per site, IP address, and username. Passwords are hashed with Argon2id and verification only runs on the login endpoint; proxied requests use the resulting opaque BurrowGate session.
+The challenge is completed before a password is checked. Password attempts are additionally limited per site, IP address, and username. Passwords are hashed with Argon2id and verification only runs on the login endpoint. Proxied requests use the resulting opaque BurrowGate session.
 
 For `GET` and `HEAD`, unauthenticated browsers are redirected through the challenge and login pages. Non-replayable methods and WebSocket handshakes receive `428` with a `BurrowGate-Verification` or `BurrowGate-Login` response header so the client can complete the prerequisite before retrying.
 

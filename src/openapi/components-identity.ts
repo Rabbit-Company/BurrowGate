@@ -96,7 +96,7 @@ export const identitySchemas: Record<string, JsonSchema> = {
 		type: "object",
 		additionalProperties: true,
 		description:
-			"A standard WebAuthn ceremony payload - either the registration options challenge BurrowGate hands to the browser's navigator.credentials.create(), or the attestation response the browser hands back. Shaped per the WebAuthn Level 2/3 spec (binary fields such as challenge/rawId/attestationObject are base64url-encoded ArrayBuffers); not reproduced field-by-field here since the exact set depends on the authenticator and the @simplewebauthn library version in use.",
+			"A standard WebAuthn ceremony payload. It is either the registration options challenge BurrowGate hands to the browser's navigator.credentials.create(), or the attestation response the browser hands back. It follows the WebAuthn Level 2/3 spec, with binary fields such as challenge, rawId and attestationObject encoded as base64url. The fields are not listed one by one here, because the exact set depends on the authenticator.",
 	},
 
 	AdminSsoSettings: {

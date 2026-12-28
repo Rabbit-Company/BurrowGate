@@ -66,7 +66,7 @@ data/geoip/GeoLite2-Country.mmdb
 data/geoip/GeoLite2-ASN.mmdb
 ```
 
-Or set custom paths with `BG_GEOIP_DATABASE_PATH` and `BG_GEOIP_ASN_DATABASE_PATH`. Either file can be present without the other; each dimension degrades independently (see below) when its database is missing.
+Or set custom paths with `BG_GEOIP_DATABASE_PATH` and `BG_GEOIP_ASN_DATABASE_PATH`. Either file can be present without the other, and each dimension degrades independently (see below) when its database is missing.
 
 ## Client IP source
 
@@ -89,7 +89,7 @@ The Geographic distribution panel supports:
 - logarithmic color scaling for large traffic differences
 - a top-country list and unknown count
 
-The map is rendered as an inline interactive SVG. The bundled geometry comes from `@svg-maps/world`, is cached as a static asset, and is licensed under CC BY 4.0. ASN has no equivalent map (there is no meaningful geometry for a network provider); it instead gets a "Top ASNs" list beside the map, following the same date range and metric mode.
+The map is rendered as an inline interactive SVG. The bundled geometry comes from `@svg-maps/world`, is cached as a static asset, and is licensed under CC BY 4.0. ASN has no equivalent map (there is no meaningful geometry for a network provider). It instead gets a "Top ASNs" list beside the map, following the same date range and metric mode.
 
 ## Accuracy and licensing
 
@@ -97,10 +97,10 @@ IP geolocation is approximate and should not be used to identify a household or 
 
 ## Dashboard tables and filters
 
-Traffic and session tables show the two-letter country code and the ASN. Hovering the country code or IP address displays the full country name; hovering the ASN badge displays the network provider's organization name. Both tables can be filtered and sorted by country or ASN. Bandwidth tables and aggregation remain country-only; ASN is not tracked in the per-minute bandwidth rollup.
+Traffic and session tables show the two-letter country code and the ASN. Hovering the country code or IP address displays the full country name, and hovering the ASN badge displays the network provider's organization name. Both tables can be filtered and sorted by country or ASN. Bandwidth tables and aggregation remain country-only. ASN is not tracked in the per-minute bandwidth rollup.
 
 ## Country and ASN access rules
 
-The Network rules tab can allow, block, or challenge a country or an ASN. A site can also use a default country action to create a country allowlist or blocklist; there is no default ASN action; instead, add explicit ASN allow/block rules. Explicit IP rules take precedence over ASN rules, which take precedence over country rules, which take precedence over the defaults. See [NETWORK_POLICIES.md](NETWORK_POLICIES.md).
+The Network rules tab can allow, block, or challenge a country or an ASN. A site can also use a default country action to create a country allowlist or blocklist. There is no default ASN action, so instead add explicit ASN allow/block rules. Explicit IP rules take precedence over ASN rules, which take precedence over country rules, which take precedence over the defaults. See [NETWORK_POLICIES.md](NETWORK_POLICIES.md).
 
 Country and ASN rules are held in the per-site (and per-route, per-stream) network-policy cache. Request processing uses the country code and ASN already returned by the shared local GeoIP readers and does not perform an additional database query.
