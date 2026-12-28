@@ -6,6 +6,7 @@ import type { AdminAccessLevel, AdminRole, AdminUserRecord } from "../types.ts";
 import { randomId, randomToken } from "../utils/crypto.ts";
 import { readNonEmpty, writePrivateFile } from "./runtime-bootstrap-service.ts";
 import { decryptSecret } from "./secret-encryption-service.ts";
+import { canonicalClientIp, normalizeAllowlist, serializeAllowlist, storedAllowlist } from "./login-allowlist-service.ts";
 import { generateRecoveryCodes, verifyCode as verifyTotpCode } from "./totp-service.ts";
 
 export interface AdminWebauthnCredentialView {
@@ -37,6 +38,13 @@ export interface AdminUserView {
 	updatedAt: number;
 	sitePermissions: Array<{ siteId: string; level: Exclude<AdminAccessLevel, "none"> }>;
 	streamPermissions: Array<{ streamId: string; level: Exclude<AdminAccessLevel, "none"> }>;
+	allowedIps: string[];
+}
+
+export interface OwnAllowlistView {
+	allowedIps: string[];
+	currentIp: string | null;
+	passwordRequired: boolean;
 }
 
 export function normalizeAdminUsername(value: unknown): string {
@@ -109,6 +117,7 @@ async function userView(user: AdminUserRecord): Promise<AdminUserView> {
 		updatedAt: Number(user.updated_at),
 		sitePermissions: sitePermissions.map((permission) => ({ siteId: permission.site_id, level: permission.level })),
 		streamPermissions: streamPermissions.map((permission) => ({ streamId: permission.stream_id, level: permission.level })),
+		allowedIps: storedAllowlist(user.allowed_ips),
 	};
 }
 
@@ -164,6 +173,7 @@ export async function createAdminUser(input: AdminUserInput, createdByUserId: st
 		created_by_user_id: createdByUserId,
 		sso_subject: null,
 		auth_source: "password",
+		allowed_ips: null,
 	};
 	await repository.insertAdminUser(user);
 	await applyPermissions(user.id, input);
@@ -264,6 +274,54 @@ export async function changeOwnPassword(userId: string, currentPassword: unknown
 	await repository.revokeAdminSessionsForUser(userId);
 }
 
+function passwordConfirmationRequired(user: AdminUserRecord): boolean {
+	return user.auth_source === "password";
+}
+
+export async function ownAllowlist(userId: string, clientIp: string): Promise<OwnAllowlistView> {
+	const existing = await repository.adminUserById(userId);
+	if (!existing) throw new Error("Admin user not found");
+	return {
+		allowedIps: storedAllowlist(existing.allowed_ips),
+		currentIp: canonicalClientIp(clientIp),
+		passwordRequired: passwordConfirmationRequired(existing),
+	};
+}
+
+export async function replaceOwnAllowlist(userId: string, allowedIps: unknown, currentPassword: unknown): Promise<string[]> {
+	const existing = await repository.adminUserById(userId);
+	if (!existing) throw new Error("Admin user not found");
+	const networks = normalizeAllowlist(allowedIps);
+	if (passwordConfirmationRequired(existing) && !(await Bun.password.verify(String(currentPassword ?? ""), existing.password_hash))) {
+		throw new Error("Current password is incorrect");
+	}
+	await repository.updateAdminUser({ ...existing, allowed_ips: serializeAllowlist(networks), updated_at: Date.now() });
+	return networks;
+}
+
+export async function clearAdminUserAllowlist(userId: string): Promise<AdminUserRecord> {
+	const existing = await repository.adminUserById(userId);
+	if (!existing) throw new Error("Admin user not found");
+	if (existing.allowed_ips !== null) await repository.updateAdminUser({ ...existing, allowed_ips: null, updated_at: Date.now() });
+	return existing;
+}
+
+export async function clearAllowlistFromEnvironment(): Promise<void> {
+	const username = config.admin.allowlistResetUsername;
+	if (!username || (config.ha.enabled && config.ha.role === "replica")) return;
+	const user = await repository.adminUserByUsername(username);
+	if (!user) {
+		Logger.warn("BG_ADMIN_ALLOWLIST_RESET names a user that does not exist", { username });
+		return;
+	}
+	if (user.allowed_ips === null) {
+		Logger.warn("BG_ADMIN_ALLOWLIST_RESET is set but the user has no IP allowlist. Remove the variable.", { username });
+		return;
+	}
+	await repository.updateAdminUser({ ...user, allowed_ips: null, updated_at: Date.now() });
+	Logger.audit("Cleared an administrator's IP allowlist because BG_ADMIN_ALLOWLIST_RESET is set. Remove the variable.", { userId: user.id, username });
+}
+
 export async function regenerateOwnRecoveryCodes(userId: string, totpCode: unknown): Promise<string[]> {
 	const existing = await repository.adminUserById(userId);
 	if (!existing) throw new Error("Admin user not found");
@@ -303,6 +361,7 @@ export async function ensureBootstrapAdministrator(): Promise<void> {
 		created_by_user_id: null,
 		sso_subject: null,
 		auth_source: "password",
+		allowed_ips: null,
 	});
 	Logger.info("Bootstrapped first Administrator account:");
 	Logger.info(`  Username: ${username}`);

@@ -193,6 +193,7 @@ async function resolveOrProvisionAdminUser(identity: VerifiedOidcIdentity): Prom
 		created_by_user_id: null,
 		sso_subject: identity.subject,
 		auth_source: "sso",
+		allowed_ips: null,
 	};
 	await repository.insertAdminUser(user);
 	return { user, provisioned: true };

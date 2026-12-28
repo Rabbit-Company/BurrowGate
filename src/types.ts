@@ -417,6 +417,7 @@ export interface AccessUserRecord {
 	api_token_created_at: number | null;
 	sso_subject: string | null;
 	auth_source: AuthSource;
+	allowed_ips: string | null;
 }
 
 export interface SiteSsoSettingsRecord {
@@ -771,6 +772,7 @@ export interface AdminUserRecord {
 	created_by_user_id: string | null;
 	sso_subject: string | null;
 	auth_source: AuthSource;
+	allowed_ips: string | null;
 }
 
 export interface AdminSsoSettingsRecord {

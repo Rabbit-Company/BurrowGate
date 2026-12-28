@@ -1345,6 +1345,16 @@ async function ensureAccessUserSsoColumns(): Promise<void> {
 	}
 }
 
+async function ensureLoginAllowlistColumns(): Promise<void> {
+	for (const statement of ["ALTER TABLE admin_users ADD COLUMN allowed_ips TEXT NULL", "ALTER TABLE access_users ADD COLUMN allowed_ips TEXT NULL"]) {
+		try {
+			await db.unsafe(statement);
+		} catch (error) {
+			if (!duplicateColumnError(error)) throw error;
+		}
+	}
+}
+
 async function ensureTlsSettingsColumns(): Promise<void> {
 	for (const statement of [
 		"ALTER TABLE site_tls_settings ADD COLUMN acme_challenge_type VARCHAR(16) NOT NULL DEFAULT 'http-01'",
@@ -1609,6 +1619,7 @@ export async function migrate(): Promise<void> {
 	await ensureAccessSessionColumns();
 	await ensureAdminUserSsoColumns();
 	await ensureAccessUserSsoColumns();
+	await ensureLoginAllowlistColumns();
 	await ensureSsoSessionColumns();
 	await ensureAdminSessionColumns();
 	await ensureTlsSettingsColumns();

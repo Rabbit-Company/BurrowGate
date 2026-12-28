@@ -10,6 +10,10 @@ function isAlreadyForwarded(request: Request): boolean {
 	return request.headers.get(FORWARD_LOOP_GUARD_HEADER) === "1";
 }
 
+export function forwardedByReplica(request: Request): boolean {
+	return config.ha.enabled && isAlreadyForwarded(request);
+}
+
 async function forwardRequestToPrimary(request: Request, timeoutMs = 10_000): Promise<Response> {
 	const target = new URL(new URL(request.url).pathname + new URL(request.url).search, config.ha.primaryAdminUrl!);
 	const headers = new Headers();

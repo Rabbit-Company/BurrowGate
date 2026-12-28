@@ -318,6 +318,7 @@ export const config = {
 		password: process.env.BG_ADMIN_PASSWORD?.trim() || "",
 		sessionTtlSeconds: envNumber("BG_ADMIN_SESSION_TTL_SECONDS", 28_800, 300, 604_800),
 		loginMaxFailureKeys: envNumber("BG_ADMIN_LOGIN_MAX_FAILURE_KEYS", 10_000, 100, 1_000_000),
+		allowlistResetUsername: process.env.BG_ADMIN_ALLOWLIST_RESET?.trim().toLowerCase() || "",
 		pendingLoginTtlSeconds: envNumber("BG_ADMIN_PENDING_LOGIN_TTL_SECONDS", 300, 60, 3_600),
 	},
 	staticSites: {

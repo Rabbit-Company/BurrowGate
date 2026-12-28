@@ -47,3 +47,23 @@ export function apiTokensCardMarkup(): string {
         </div>
       </article>`;
 }
+
+export function allowedIpsCardMarkup(): string {
+	return `<article id="allowedIpsCard" class="card account-allowed-ips-card hidden">
+        <div class="pad">
+          <h2>Allowed IP addresses</h2>
+          <p class="muted">If you always sign in from places with a static IP address, you can block sign-in from everywhere else. The list must include the address you are using now. Devices that are already signed in stay signed in, and API tokens keep working. To allow sign-in from anywhere again, remove every address and save.</p>
+          <p id="allowedIpsStatus" class="muted"></p>
+          <ul id="allowedIpsList" class="settings-list"></ul>
+          <form id="allowedIpsAddForm" class="form-row">
+            <label><span>IP address or range</span><input id="allowedIpsInput" class="input" autocomplete="off" spellcheck="false" placeholder="203.0.113.0/24"></label>
+            <button class="button secondary align-end" type="submit">Add</button>
+            <button id="allowedIpsAddCurrent" class="button secondary align-end" type="button">Add my current IP</button>
+          </form>
+          <form id="allowedIpsSaveForm" class="form-row">
+            <label id="allowedIpsPasswordField"><span>Current password</span><input class="input" type="password" name="currentPassword" autocomplete="current-password"></label>
+            <button class="button align-end" type="submit">Save allowed IP addresses</button>
+          </form>
+        </div>
+      </article>`;
+}

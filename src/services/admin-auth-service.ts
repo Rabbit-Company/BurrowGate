@@ -3,7 +3,9 @@ import { repository } from "../db/repository.ts";
 import type { AdminUserRecord } from "../types.ts";
 import { parseCookies, serializeCookie } from "../utils/cookies.ts";
 import { randomToken } from "../utils/crypto.ts";
+import { Logger } from "../logger.ts";
 import { LoginFailureTracker } from "./access-list-service.ts";
+import { signInAllowedFrom } from "./login-allowlist-service.ts";
 
 export type PendingLoginMode = "enroll" | "verify";
 
@@ -72,12 +74,17 @@ export async function authenticateAdminPassword(
 	const suppliedPassword = String(passwordInput ?? "");
 	const password = suppliedPassword.length <= 1024 ? suppliedPassword : "";
 	const now = Date.now();
-	const keys = [`ip:${ip}`, `user:${username}`];
+	const keys = [`ip:${ip}`];
 	const retryAfterSeconds = passwordFailures.status(keys, now);
 	if (retryAfterSeconds > 0) return { user: null, retryAfterSeconds };
 	const user = username ? await repository.adminUserByUsername(username) : null;
 	dummyHash ??= Bun.password.hash("burrowgate-dummy-admin-password", { algorithm: "argon2id" });
 	const valid = await Bun.password.verify(password, user?.password_hash ?? (await dummyHash));
+	if (user && !signInAllowedFrom(user.allowed_ips, ip)) {
+		Logger.warn("Administrator sign-in blocked by the IP allowlist", { ip, userId: user.id, username: user.username, passwordCorrect: valid });
+		passwordFailures.record(keys, now);
+		return { user: null, retryAfterSeconds: 0 };
+	}
 	if (!valid || !user || user.enabled !== 1) {
 		passwordFailures.record(keys, now);
 		return { user: null, retryAfterSeconds: 0 };

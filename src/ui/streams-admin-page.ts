@@ -1,4 +1,4 @@
-import { apiTokensCardMarkup, usersModalMarkup } from "./fragments/account-shared.ts";
+import { allowedIpsCardMarkup, apiTokensCardMarkup, usersModalMarkup } from "./fragments/account-shared.ts";
 import { APP_VERSION, dashboardSwitchNav, escapeHtml, page, tablerIcon } from "./layout.ts";
 
 function pagination(id: string): string {
@@ -226,6 +226,7 @@ ${usersModalMarkup()}
         <div class="pad section-heading"><div><h2>Your account</h2><p id="accountSummary" class="muted">-</p></div></div>
       </article>
       ${apiTokensCardMarkup()}
+      ${allowedIpsCardMarkup()}
       <article class="card account-password-card">
         <div class="pad"><h2>Change password</h2><form id="passwordForm" class="form-row"><label><span>Current password</span><input class="input" type="password" name="currentPassword" autocomplete="current-password" required></label><label><span>New password</span><input class="input" type="password" name="newPassword" autocomplete="new-password" required></label><button class="button align-end" type="submit">Change password</button></form></div>
       </article>

@@ -5,11 +5,14 @@ import { config, secureCookieForRequest } from "../config.ts";
 import { serializeCookie } from "../utils/cookies.ts";
 import { decryptSecret, encryptSecret } from "./secret-encryption-service.ts";
 import { asnForStorage, countryCodeForStorage } from "./geoip-service.ts";
+import { Logger } from "../logger.ts";
+import { normalizeAllowlist, serializeAllowlist, signInAllowedFrom, storedAllowlist } from "./login-allowlist-service.ts";
 
 export interface AccessUserInput {
 	username?: unknown;
 	password?: unknown;
 	enabled?: unknown;
+	allowedIps?: unknown;
 }
 
 export interface AccessUserView {
@@ -25,6 +28,7 @@ export interface AccessUserView {
 	webauthnCredentialCount: number;
 	apiTokenEnabled: boolean;
 	apiTokenCreatedAt: number | null;
+	allowedIps: string[];
 }
 
 export interface AccessListView {
@@ -157,6 +161,7 @@ function userView(user: AccessUserRecord & { site_count?: number | string }, sit
 		webauthnCredentialCount,
 		apiTokenEnabled: user.api_token_hash !== null,
 		apiTokenCreatedAt: user.api_token_created_at !== null ? Number(user.api_token_created_at) : null,
+		allowedIps: storedAllowlist(user.allowed_ips),
 	};
 }
 
@@ -216,6 +221,7 @@ export async function createAccessUser(siteId: string, input: AccessUserInput): 
 	const username = normalizeAccessUsername(input.username);
 	if (await repository.accessUserByUsername(username)) throw new Error("This username already exists; add the existing user instead");
 	const password = passwordValue(input.password, true)!;
+	const allowedIps = serializeAllowlist(normalizeAllowlist(input.allowedIps));
 	const now = Date.now();
 	const user: AccessUserRecord = {
 		id: randomId("user"),
@@ -231,6 +237,7 @@ export async function createAccessUser(siteId: string, input: AccessUserInput): 
 		api_token_created_at: null,
 		sso_subject: null,
 		auth_source: "password",
+		allowed_ips: allowedIps,
 	};
 	await repository.insertAccessUser(user);
 	await repository.assignAccessUser(siteId, user.id, now);
@@ -271,6 +278,7 @@ export async function updateAccessUser(siteId: string, userId: string, input: Ac
 		username,
 		password_hash: password ? await Bun.password.hash(password, { algorithm: "argon2id" }) : existing.password_hash,
 		enabled: enabled ? 1 : 0,
+		allowed_ips: input.allowedIps === undefined ? existing.allowed_ips : serializeAllowlist(normalizeAllowlist(input.allowedIps)),
 		updated_at: Date.now(),
 	};
 	await repository.updateAccessUser(updated);
@@ -293,8 +301,8 @@ export async function removeAccessUser(siteId: string, userId: string): Promise<
 	}
 }
 
-function failureKeys(siteId: string, ip: string, username: string): string[] {
-	return [`site:${siteId}:ip:${ip}`, `site:${siteId}:user:${username}`];
+function failureKeys(siteId: string, ip: string): string[] {
+	return [`site:${siteId}:ip:${ip}`];
 }
 
 export async function authenticateAccessUser(
@@ -312,12 +320,17 @@ export async function authenticateAccessUser(
 	const suppliedPassword = String(passwordInput ?? "");
 	const password = suppliedPassword.length <= 1024 ? suppliedPassword : "";
 	const now = Date.now();
-	const keys = failureKeys(siteId, ip, username);
+	const keys = failureKeys(siteId, ip);
 	const retryAfterSeconds = loginFailures.status(keys, now);
 	if (retryAfterSeconds > 0) return { user: null, retryAfterSeconds };
 	const user = await repository.accessUserForSiteByUsername(siteId, username);
 	dummyHash ??= Bun.password.hash("burrowgate-dummy-access-password", { algorithm: "argon2id" });
 	const valid = await Bun.password.verify(password, user?.password_hash ?? (await dummyHash));
+	if (user && !signInAllowedFrom(user.allowed_ips, ip)) {
+		Logger.warn("Access-list sign-in blocked by the IP allowlist", { siteId, ip, userId: user.id, username: user.username, passwordCorrect: valid });
+		loginFailures.record(keys, now);
+		return { user: null, retryAfterSeconds: 0 };
+	}
 	if (!valid || !user || user.enabled !== 1) {
 		loginFailures.record(keys, now);
 		return { user: null, retryAfterSeconds: 0 };

@@ -87,6 +87,7 @@ function fakeAdminUser(username: string): AdminUserRecord {
 		created_by_user_id: null,
 		sso_subject: null,
 		auth_source: "password",
+		allowed_ips: null,
 	};
 }
 
@@ -106,6 +107,7 @@ function fakeAccessUser(username: string): AccessUserRecord {
 		api_token_created_at: null,
 		sso_subject: null,
 		auth_source: "password",
+		allowed_ips: null,
 	};
 }
 
@@ -286,14 +288,19 @@ async function makeSite(publicHost: string): Promise<SiteRecord> {
 	return site;
 }
 
+async function allChangelogRows(): Promise<ReplicationChangelogRow[]> {
+	const rows: ReplicationChangelogRow[] = [];
+	for (let page = await repository.changelogSince(0, 1_000); page.length > 0; page = await repository.changelogSince(page.at(-1)!.seq, 1_000))
+		rows.push(...page);
+	return rows;
+}
+
 async function changelogFor(entityId: string): Promise<ReplicationChangelogRow[]> {
-	const rows = await repository.changelogSince(0, 1_000);
-	return rows.filter((row) => row.entity_id === entityId);
+	return (await allChangelogRows()).filter((row) => row.entity_id === entityId);
 }
 
 async function changelogByType(entityType: string): Promise<ReplicationChangelogRow[]> {
-	const rows = await repository.changelogSince(0, 1_000);
-	return rows.filter((row) => row.entity_type === entityType);
+	return (await allChangelogRows()).filter((row) => row.entity_type === entityType);
 }
 
 describe("HA replication: disabled (explicit)", () => {
@@ -1554,7 +1561,7 @@ describe("HA replication: changelog pruning", () => {
 		const newRow = (await changelogFor(newSite.id))[0]!;
 		await db`UPDATE replication_changelog SET created_at=${cutoff + 10_000} WHERE seq=${newRow.seq}`;
 
-		await repository.deleteReplicationChangelogBeforeBatch(cutoff, 1_000);
+		while ((await repository.deleteReplicationChangelogBeforeBatch(cutoff, 1_000)) > 0);
 		const remaining = (await repository.changelogSince(0, 100_000)).map((row) => row.seq);
 		expect(remaining).not.toContain(oldRow.seq);
 		expect(remaining).toContain(newRow.seq);

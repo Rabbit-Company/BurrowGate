@@ -652,6 +652,7 @@ const ADMIN_USER_MUTABLE_FIELDS = [
 	"enabled",
 	"sso_subject",
 	"auth_source",
+	"allowed_ips",
 ] as const;
 const ACCESS_USER_MUTABLE_FIELDS = [
 	"username",
@@ -664,6 +665,7 @@ const ACCESS_USER_MUTABLE_FIELDS = [
 	"api_token_created_at",
 	"sso_subject",
 	"auth_source",
+	"allowed_ips",
 ] as const;
 const RELAY_PATCH_MARKER = "burrowgate-ha-field-patch-v1";
 const RELAY_EVENT_MARKER = "burrowgate-ha-relay-event-v1";
@@ -1825,15 +1827,15 @@ export const repository = {
 	},
 	async insertAccessUser(user: AccessUserRecord): Promise<void> {
 		await db.begin(async (transaction) => {
-			await transaction`INSERT INTO access_users (id,username,password_hash,enabled,created_at,updated_at,totp_required,totp_secret_encrypted,totp_enrolled_at,api_token_hash,api_token_created_at,sso_subject,auth_source)
-			VALUES (${user.id},${user.username},${user.password_hash},${user.enabled},${user.created_at},${user.updated_at},${user.totp_required},${user.totp_secret_encrypted},${user.totp_enrolled_at},${user.api_token_hash},${user.api_token_created_at},${user.sso_subject},${user.auth_source})`;
+			await transaction`INSERT INTO access_users (id,username,password_hash,enabled,created_at,updated_at,totp_required,totp_secret_encrypted,totp_enrolled_at,api_token_hash,api_token_created_at,sso_subject,auth_source,allowed_ips)
+			VALUES (${user.id},${user.username},${user.password_hash},${user.enabled},${user.created_at},${user.updated_at},${user.totp_required},${user.totp_secret_encrypted},${user.totp_enrolled_at},${user.api_token_hash},${user.api_token_created_at},${user.sso_subject},${user.auth_source},${user.allowed_ips ?? null})`;
 			await replicateSessionChange(transaction, "access_user", user.id, "insert", user);
 		});
 	},
 	async updateAccessUser(user: AccessUserRecord): Promise<void> {
 		await db.begin(async (transaction) => {
 			const existing = (await transaction`SELECT * FROM access_users WHERE id=${user.id} LIMIT 1`) as AccessUserRecord[];
-			await transaction`UPDATE access_users SET username=${user.username},password_hash=${user.password_hash},enabled=${user.enabled},updated_at=${user.updated_at},totp_required=${user.totp_required},totp_secret_encrypted=${user.totp_secret_encrypted},totp_enrolled_at=${user.totp_enrolled_at},api_token_hash=${user.api_token_hash},api_token_created_at=${user.api_token_created_at},sso_subject=${user.sso_subject},auth_source=${user.auth_source} WHERE id=${user.id}`;
+			await transaction`UPDATE access_users SET username=${user.username},password_hash=${user.password_hash},enabled=${user.enabled},updated_at=${user.updated_at},totp_required=${user.totp_required},totp_secret_encrypted=${user.totp_secret_encrypted},totp_enrolled_at=${user.totp_enrolled_at},api_token_hash=${user.api_token_hash},api_token_created_at=${user.api_token_created_at},sso_subject=${user.sso_subject},auth_source=${user.auth_source},allowed_ips=${user.allowed_ips ?? null} WHERE id=${user.id}`;
 			const patch = relayFieldPatch(
 				existing[0] as unknown as Record<string, unknown> | undefined,
 				user as unknown as Record<string, unknown>,
@@ -4777,15 +4779,15 @@ export const repository = {
 	},
 	async insertAdminUser(user: AdminUserRecord): Promise<void> {
 		await db.begin(async (transaction) => {
-			await transaction`INSERT INTO admin_users (id,username,password_hash,role,totp_secret_encrypted,totp_enrolled_at,must_enroll_totp,enabled,created_at,updated_at,created_by_user_id,sso_subject,auth_source)
-			VALUES (${user.id},${user.username},${user.password_hash},${user.role},${user.totp_secret_encrypted},${user.totp_enrolled_at},${user.must_enroll_totp},${user.enabled},${user.created_at},${user.updated_at},${user.created_by_user_id},${user.sso_subject},${user.auth_source})`;
+			await transaction`INSERT INTO admin_users (id,username,password_hash,role,totp_secret_encrypted,totp_enrolled_at,must_enroll_totp,enabled,created_at,updated_at,created_by_user_id,sso_subject,auth_source,allowed_ips)
+			VALUES (${user.id},${user.username},${user.password_hash},${user.role},${user.totp_secret_encrypted},${user.totp_enrolled_at},${user.must_enroll_totp},${user.enabled},${user.created_at},${user.updated_at},${user.created_by_user_id},${user.sso_subject},${user.auth_source},${user.allowed_ips ?? null})`;
 			await replicateSessionChange(transaction, "admin_user", user.id, "insert", user);
 		});
 	},
 	async updateAdminUser(user: AdminUserRecord): Promise<void> {
 		await db.begin(async (transaction) => {
 			const existing = (await transaction`SELECT * FROM admin_users WHERE id=${user.id} LIMIT 1`) as AdminUserRecord[];
-			await transaction`UPDATE admin_users SET username=${user.username},password_hash=${user.password_hash},role=${user.role},totp_secret_encrypted=${user.totp_secret_encrypted},totp_enrolled_at=${user.totp_enrolled_at},must_enroll_totp=${user.must_enroll_totp},enabled=${user.enabled},updated_at=${user.updated_at},sso_subject=${user.sso_subject},auth_source=${user.auth_source} WHERE id=${user.id}`;
+			await transaction`UPDATE admin_users SET username=${user.username},password_hash=${user.password_hash},role=${user.role},totp_secret_encrypted=${user.totp_secret_encrypted},totp_enrolled_at=${user.totp_enrolled_at},must_enroll_totp=${user.must_enroll_totp},enabled=${user.enabled},updated_at=${user.updated_at},sso_subject=${user.sso_subject},auth_source=${user.auth_source},allowed_ips=${user.allowed_ips ?? null} WHERE id=${user.id}`;
 			const patch = relayFieldPatch(
 				existing[0] as unknown as Record<string, unknown> | undefined,
 				user as unknown as Record<string, unknown>,

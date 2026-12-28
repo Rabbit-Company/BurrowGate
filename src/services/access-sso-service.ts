@@ -178,6 +178,7 @@ async function resolveOrProvisionAccessUser(siteId: string, identity: VerifiedOi
 				api_token_created_at: null,
 				sso_subject: identity.subject,
 				auth_source: "sso",
+				allowed_ips: null,
 			};
 			await repository.insertAccessUser(user);
 		}

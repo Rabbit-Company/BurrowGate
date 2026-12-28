@@ -18,7 +18,8 @@ import { addAsnRule, addCountryRule, addIpRule, invalidateNetworkPolicy } from "
 import { addRouteAsnRule, addRouteCountryRule, addRouteIpRule, invalidateRouteNetworkPolicy } from "../services/route-ip-rule-service.ts";
 import { authenticateHaRequest, isAuthorized as isHaAuthorized, withDurability } from "../services/ha-mesh-service.ts";
 import { haTlsCertificate } from "../services/ha-tls-service.ts";
-import { forwardToPrimaryIfReplica } from "./ha-forward.ts";
+import { forwardedByReplica, forwardToPrimaryIfReplica } from "./ha-forward.ts";
+import { allowlistContains, normalizeAllowlist, signInAllowedFrom } from "../services/login-allowlist-service.ts";
 import { searchParam } from "./search-param.ts";
 import {
 	auditLogSearchSchema,
@@ -141,11 +142,14 @@ import {
 import {
 	adminUserView,
 	changeOwnPassword,
+	clearAdminUserAllowlist,
 	createAdminUser,
 	deleteAdminUser,
 	listAdminUsers,
 	listOwnWebauthnCredentials,
+	ownAllowlist,
 	regenerateOwnRecoveryCodes,
+	replaceOwnAllowlist,
 	removeOwnWebauthnCredential,
 	renameOwnWebauthnCredential,
 	resetAdminUserPassword,
@@ -429,6 +433,13 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!cookieCanBeIssuedForRequest(ctx.req)) return htmlResponse(loginPage(insecureCookieConfigurationMessage(), await adminSsoLoginInfo()), 409);
 		try {
 			const { user, provisioned, sid } = await completeAdminSsoLogin(url.searchParams, adminSsoBinding(ctx.req));
+			const ip = getClientIp(ctx) ?? "unknown";
+			if (!signInAllowedFrom(user.allowed_ips, ip)) {
+				Logger.warn("Administrator SSO sign-in blocked by the IP allowlist", { ip, userId: user.id, username: user.username });
+				return appendSetCookies(htmlResponse(loginPage("Sign-in is not allowed from this IP address.", await adminSsoLoginInfo()), 403), [
+					clearAdminSsoBindingCookie(ctx.req),
+				]);
+			}
 			const session = await createAdminSession(ctx.req, user.username, user.id, sid);
 			const actor: AuthenticatedAdmin = { id: user.id, username: user.username, role: user.role };
 			await recordAdminAudit({
@@ -3726,6 +3737,46 @@ export function registerAdminRoutes(app: Web<any>): void {
 		}
 	});
 
+	app.get("/_burrowgate/api/admin/me/allowed-ips", async (ctx) => {
+		const guarded = await guard(ctx.req);
+		if (guarded instanceof Response) return guarded;
+		return jsonResponse(await ownAllowlist(guarded.user.id, getClientIp(ctx) ?? "unknown"));
+	});
+
+	app.addRoute("PUT", "/_burrowgate/api/admin/me/allowed-ips", async (ctx) => {
+		const guarded = await guard(ctx.req);
+		if (guarded instanceof Response) return guarded;
+		const csrf = mutationGuard(ctx.req);
+		if (csrf) return csrf;
+		const { user } = guarded;
+		try {
+			const body = ((await ctx.req.clone().json()) ?? {}) as { allowedIps?: unknown; currentPassword?: unknown };
+			const ip = getClientIp(ctx) ?? "unknown";
+			if (!forwardedByReplica(ctx.req)) {
+				const networks = normalizeAllowlist(body.allowedIps);
+				if (networks.length > 0 && !allowlistContains(networks, ip)) {
+					return jsonResponse({ error: "The list must include the IP address you are connecting from, so you cannot lock yourself out" }, 400);
+				}
+			}
+			const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+			if (forwarded) return forwarded;
+			const allowedIps = await replaceOwnAllowlist(user.id, body.allowedIps, body.currentPassword);
+			await recordAdminAudit({
+				actor: user,
+				action: "admin_user.allowed_ips_change",
+				resourceType: "admin_user",
+				resourceId: user.id,
+				summary: allowedIps.length
+					? `Limited sign-in to ${allowedIps.length} allowed ${allowedIps.length === 1 ? "entry" : "entries"}`
+					: "Allowed sign-in from any IP address",
+				ip,
+			});
+			return jsonResponse({ allowedIps });
+		} catch (error) {
+			return jsonResponse({ error: error instanceof Error ? error.message : "Unable to save allowed IP addresses" }, 400);
+		}
+	});
+
 	app.get("/_burrowgate/api/admin/me/webauthn", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded instanceof Response) return guarded;
@@ -4020,6 +4071,33 @@ export function registerAdminRoutes(app: Web<any>): void {
 			return jsonResponse({ ok: true });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Unable to reset two-factor authentication";
+			return jsonResponse({ error: message }, message === "Admin user not found" ? 404 : 400);
+		}
+	});
+
+	app.addRoute("DELETE", "/_burrowgate/api/admin/users/:id/allowed-ips", async (ctx: any) => {
+		const guarded = await guard(ctx.req);
+		if (guarded instanceof Response) return guarded;
+		const csrf = mutationGuard(ctx.req);
+		if (csrf) return csrf;
+		const { user } = guarded;
+		const forbidden = requireAdministrator(user);
+		if (forbidden) return forbidden;
+		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		if (forwarded) return forwarded;
+		try {
+			const target = await clearAdminUserAllowlist(ctx.params.id);
+			await recordAdminAudit({
+				actor: user,
+				action: "admin_user.allowed_ips_clear",
+				resourceType: "admin_user",
+				resourceId: target.id,
+				summary: `Cleared the IP allowlist for user ${target.username}`,
+				ip: getClientIp(ctx) ?? "unknown",
+			});
+			return jsonResponse({ ok: true });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "Unable to clear allowed IP addresses";
 			return jsonResponse({ error: message }, message === "Admin user not found" ? 404 : 400);
 		}
 	});

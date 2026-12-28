@@ -9,6 +9,7 @@ import {
 	setPendingDurabilityWarning,
 	createUsersController,
 	createApiTokensController,
+	createAllowedIpsController,
 	enhanceSearchInput,
 	reportSearch,
 	filterButtons,
@@ -3890,10 +3891,11 @@ function renderAccessList() {
 					? `<span class="badge info">${formatNumber(user.webauthnCredentialCount)} security key${user.webauthnCredentialCount === 1 ? "" : "s"} (this site)</span>`
 					: "";
 			const tokenBadge = user.apiTokenEnabled ? '<span class="badge ok">API token active</span>' : "";
+			const allowlistBadge = user.allowedIps?.length ? '<span class="badge info">IP allowlist</span>' : "";
 			return `<div class="route-policy-item ${user.enabled ? "" : "disabled"}" data-access-user-row="${escapeHtml(user.id)}">
     <div class="route-policy-main access-user-fields">
-      <div class="site-list-title"><strong>${escapeHtml(user.username)}</strong><span class="badge ${user.enabled ? "ok" : "warn"}">${user.enabled ? "enabled" : "disabled"}</span>${user.siteCount > 1 ? `<span class="badge info">${formatNumber(user.siteCount)} sites</span>` : ""}${totpBadge}${webauthnBadge}${tokenBadge}</div>
-      <div class="site-form-grid"><label><span>Username</span><input class="input" data-access-username value="${escapeHtml(user.username)}" maxlength="255"></label><label><span>New password</span><input class="input" data-access-password type="password" autocomplete="new-password" minlength="8" maxlength="1024" placeholder="Leave blank to keep current"></label></div>
+      <div class="site-list-title"><strong>${escapeHtml(user.username)}</strong><span class="badge ${user.enabled ? "ok" : "warn"}">${user.enabled ? "enabled" : "disabled"}</span>${user.siteCount > 1 ? `<span class="badge info">${formatNumber(user.siteCount)} sites</span>` : ""}${totpBadge}${webauthnBadge}${tokenBadge}${allowlistBadge}</div>
+      <div class="site-form-grid"><label><span>Username</span><input class="input" data-access-username value="${escapeHtml(user.username)}" maxlength="255"></label><label><span>New password</span><input class="input" data-access-password type="password" autocomplete="new-password" minlength="8" maxlength="1024" placeholder="Leave blank to keep current"></label><label class="field-full"><span>Allowed IP addresses</span><textarea class="input mono" rows="3" data-access-allowed-ips spellcheck="false" placeholder="Leave empty to allow sign-in from any address">${escapeHtml((user.allowedIps ?? []).join("\n"))}</textarea><small class="muted">One address or range per line, such as 203.0.113.7 or 203.0.113.0/24. Sign-in from anywhere else is refused on every assigned site. Existing sessions and API tokens keep working.</small></label></div>
       <label class="check-row"><input data-access-enabled type="checkbox"${user.enabled ? " checked" : ""}><span><strong>User enabled</strong><small class="muted">Changes to this shared identity apply on every assigned site.</small></span></label>
     </div>
     <div class="site-list-actions"><button class="button secondary compact" type="button" data-access-save="${escapeHtml(user.id)}">Save</button><button class="button danger compact" type="button" data-access-remove="${escapeHtml(user.id)}">Remove</button></div>
@@ -5511,6 +5513,7 @@ function closeAllModals() {
 const scopelessApi = (path, options) => api(path, options, false);
 const usersController = createUsersController({ api: scopelessApi });
 const apiTokensController = createApiTokensController({ api: scopelessApi });
+const allowedIpsController = createAllowedIpsController({ api: scopelessApi });
 
 async function loadAccount() {
 	const me = currentAdmin ?? (await loadCurrentAdmin());
@@ -5521,6 +5524,7 @@ async function loadAccount() {
 	monitoringOption.disabled = me.role !== "administrator";
 	monitoringOption.hidden = me.role !== "administrator";
 	await apiTokensController.loadApiTokens();
+	await allowedIpsController.load();
 	await loadWebauthnCredentials();
 	byId("webauthnRegisterButton").disabled = !isWebauthnSupported();
 }
@@ -5751,6 +5755,11 @@ async function handleBodyClick(event) {
 		}
 		return;
 	}
+	const userClearAllowedIpsButton = event.target.closest("button[data-user-clear-allowed-ips]");
+	if (userClearAllowedIpsButton) {
+		await usersController.clearAllowedIps(userClearAllowedIpsButton);
+		return;
+	}
 	const userResetTotpButton = event.target.closest("button[data-user-reset-totp]");
 	if (userResetTotpButton) {
 		if (!confirm("Reset two-factor authentication for this user? They will need to enroll again on next login.")) return;
@@ -5899,6 +5908,10 @@ async function handleBodyClick(event) {
 					username: row.querySelector("[data-access-username]").value,
 					password: row.querySelector("[data-access-password]").value,
 					enabled: row.querySelector("[data-access-enabled]").checked,
+					allowedIps: row
+						.querySelector("[data-access-allowed-ips]")
+						.value.split(/[\s,]+/)
+						.filter(Boolean),
 				}),
 			});
 			showToast(response.user.siteCount > 1 ? "Shared user updated on every assigned site." : "User updated.");
@@ -6175,6 +6188,7 @@ function bindActions() {
 	byId("passwordForm").addEventListener("submit", changePassword);
 	byId("apiTokenForm").addEventListener("submit", (event) => void apiTokensController.createApiToken(event).catch((error) => showToast(error.message, "bad")));
 	byId("dismissApiToken").addEventListener("click", apiTokensController.clearApiTokenSecret);
+	allowedIpsController.bind();
 	byId("copyApiToken").addEventListener("click", async () => {
 		try {
 			await navigator.clipboard.writeText(byId("apiTokenSecret").value);

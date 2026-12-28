@@ -70,6 +70,7 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 			"webauthnCredentialCount",
 			"apiTokenEnabled",
 			"apiTokenCreatedAt",
+			"allowedIps",
 		],
 		properties: {
 			id: { type: "string" },
@@ -91,6 +92,12 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 				description: "Whether this user has a site-visitor API token (distinct from dashboard API tokens - see the api-token endpoints below).",
 			},
 			apiTokenCreatedAt: { type: ["integer", "null"] },
+			allowedIps: {
+				type: "array",
+				items: { type: "string" },
+				maxItems: 50,
+				description: "IP addresses and CIDR ranges sign-in is allowed from, in canonical form. Empty means sign-in is allowed from anywhere.",
+			},
 		},
 	},
 	AccessUserInput: {
@@ -105,6 +112,13 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 			},
 			password: { type: "string", minLength: 8, maxLength: 1024, description: "Changing it revokes this user's current sessions on every assigned site." },
 			enabled: { type: "boolean", default: true },
+			allowedIps: {
+				type: "array",
+				items: { type: "string" },
+				maxItems: 50,
+				description:
+					"IP addresses or CIDR ranges this user may sign in from on every assigned site. An empty array allows any address. Existing sessions and the user's API token are not affected.",
+			},
 		},
 	},
 	AccessList: {

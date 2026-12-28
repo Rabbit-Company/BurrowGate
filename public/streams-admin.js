@@ -8,6 +8,7 @@ import {
 	setPendingDurabilityWarning,
 	createUsersController,
 	createApiTokensController,
+	createAllowedIpsController,
 	enhanceSearchInput,
 	reportSearch,
 } from "/_burrowgate/static/admin-shared.js";
@@ -1113,6 +1114,7 @@ function closeAllModals() {
 
 const usersController = createUsersController({ api });
 const apiTokensController = createApiTokensController({ api });
+const allowedIpsController = createAllowedIpsController({ api });
 
 async function loadAccount() {
 	const me = currentAdmin ?? (await loadCurrentAdmin());
@@ -1123,6 +1125,7 @@ async function loadAccount() {
 	monitoringOption.disabled = me.role !== "administrator";
 	monitoringOption.hidden = me.role !== "administrator";
 	await apiTokensController.loadApiTokens();
+	await allowedIpsController.load();
 }
 
 async function changePassword(event) {
@@ -2767,6 +2770,11 @@ byId("users").addEventListener("click", (event) => {
 			});
 		return;
 	}
+	const clearAllowedIpsButton = event.target.closest("button[data-user-clear-allowed-ips]");
+	if (clearAllowedIpsButton) {
+		void usersController.clearAllowedIps(clearAllowedIpsButton);
+		return;
+	}
 	const resetTotpButton = event.target.closest("button[data-user-reset-totp]");
 	if (resetTotpButton) {
 		if (!confirm("Reset two-factor authentication for this user? They will need to enroll again on next login.")) return;
@@ -2799,6 +2807,7 @@ byId("users").addEventListener("click", (event) => {
 });
 byId("apiTokenForm").addEventListener("submit", (event) => void apiTokensController.createApiToken(event).catch((error) => showToast(error.message, "bad")));
 byId("dismissApiToken").addEventListener("click", apiTokensController.clearApiTokenSecret);
+allowedIpsController.bind();
 byId("copyApiToken").addEventListener("click", async () => {
 	try {
 		await navigator.clipboard.writeText(byId("apiTokenSecret").value);

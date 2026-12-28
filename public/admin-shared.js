@@ -55,7 +55,7 @@ export function createUsersController({ api }) {
 		const rows = usersData.items
 			.map(
 				(user) => `<tr>
-        <td>${escapeHtml(user.username)}</td>
+        <td>${escapeHtml(user.username)}${user.allowedIps?.length ? ' <span class="badge info">IP allowlist</span>' : ""}</td>
         <td><span class="badge ${user.role === "administrator" ? "info" : ""}">${user.role === "administrator" ? "Administrator" : "Member"}</span></td>
         <td>${user.totpEnrolled || user.webauthnCredentialCount > 0 ? '<span class="badge ok">Enrolled</span>' : '<span class="badge warn">Pending</span>'}</td>
         <td>${user.enabled ? '<span class="badge ok">Enabled</span>' : '<span class="badge bad">Disabled</span>'}</td>
@@ -64,6 +64,7 @@ export function createUsersController({ api }) {
           ${user.role === "administrator" ? "" : `<button class="button secondary compact" data-user-permissions="${escapeHtml(user.id)}" type="button">Permissions</button>`}
           <button class="button secondary compact" data-user-reset-password="${escapeHtml(user.id)}" type="button">Reset password</button>
           <button class="button secondary compact" data-user-reset-totp="${escapeHtml(user.id)}" type="button">Reset 2FA</button>
+          ${user.allowedIps?.length ? `<button class="button secondary compact" data-user-clear-allowed-ips="${escapeHtml(user.id)}" type="button">Clear allowed IPs</button>` : ""}
           <button class="button danger compact" data-user-delete="${escapeHtml(user.id)}" type="button">Delete</button>
         </td>
       </tr>`,
@@ -159,7 +160,17 @@ export function createUsersController({ api }) {
 		byId("userPermissionsCard").classList.add("hidden");
 	}
 
-	return { loadUsers, createUser, openUserPermissions, saveUserPermissions, closePermissionsEditor };
+	async function clearAllowedIps(button) {
+		const user = usersData.items.find((item) => item.id === button.dataset.userClearAllowedIps);
+		if (!confirm(`Clear the IP allowlist for ${user?.username ?? "this user"}? They will be able to sign in from any IP address.`)) return;
+		await runWithButton(button, async () => {
+			await api(`/users/${encodeURIComponent(button.dataset.userClearAllowedIps)}/allowed-ips`, { method: "DELETE" });
+			showToast("IP allowlist cleared.");
+			await loadUsers();
+		}).catch((error) => showToast(error.message, "bad"));
+	}
+
+	return { loadUsers, createUser, openUserPermissions, saveUserPermissions, closePermissionsEditor, clearAllowedIps };
 }
 
 export function createApiTokensController({ api }) {
@@ -212,6 +223,85 @@ export function createApiTokensController({ api }) {
 	}
 
 	return { loadApiTokens, createApiToken, clearApiTokenSecret };
+}
+
+export function createAllowedIpsController({ api }) {
+	let state = { allowedIps: [], currentIp: null, passwordRequired: true };
+	let draft = [];
+
+	function render() {
+		const status = byId("allowedIpsStatus");
+		const saved = state.allowedIps.length;
+		const here = state.currentIp ? ` You are connecting from ${state.currentIp}.` : "";
+		status.textContent = saved
+			? `Sign-in is only allowed from the ${saved === 1 ? "entry" : `${saved} entries`} below.${here}`
+			: `Sign-in is allowed from any IP address.${here}`;
+		byId("allowedIpsList").innerHTML =
+			draft
+				.map(
+					(network) => `<li class="site-list-item">
+			<div class="site-list-title"><strong>${escapeHtml(network)}</strong>${state.allowedIps.includes(network) ? "" : '<span class="badge warn">Not saved</span>'}</div>
+			<div class="site-list-actions"><button class="button secondary compact" type="button" data-allowed-ip-remove="${escapeHtml(network)}">Remove</button></div>
+		</li>`,
+				)
+				.join("") || '<li class="empty-state-inline">No addresses. Sign-in is allowed from anywhere.</li>';
+		byId("allowedIpsAddCurrent").disabled = !state.currentIp || draft.includes(state.currentIp);
+		byId("allowedIpsPasswordField").classList.toggle("hidden", !state.passwordRequired);
+	}
+
+	async function load() {
+		byId("allowedIpsCard").classList.remove("hidden");
+		try {
+			state = await api("/me/allowed-ips");
+			draft = [...state.allowedIps];
+			render();
+		} catch (error) {
+			byId("allowedIpsStatus").textContent = error.message;
+		}
+	}
+
+	function add(value) {
+		const network = String(value ?? "").trim();
+		if (!network) return false;
+		if (!draft.includes(network)) draft.push(network);
+		render();
+		return true;
+	}
+
+	async function save(event) {
+		event.preventDefault();
+		const form = event.currentTarget;
+		const button = form.querySelector('button[type="submit"]');
+		await runWithButton(button, async () => {
+			const result = await api("/me/allowed-ips", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ allowedIps: draft, currentPassword: new FormData(form).get("currentPassword") ?? "" }),
+			});
+			form.reset();
+			state = { ...state, allowedIps: result.allowedIps };
+			draft = [...result.allowedIps];
+			render();
+			showToast(result.allowedIps.length ? "Allowed IP addresses saved." : "Sign-in is allowed from any IP address again.");
+		}).catch((error) => showToast(error.message, "bad"));
+	}
+
+	function bind() {
+		byId("allowedIpsAddForm").addEventListener("submit", (event) => {
+			event.preventDefault();
+			if (add(byId("allowedIpsInput").value)) byId("allowedIpsInput").value = "";
+		});
+		byId("allowedIpsAddCurrent").addEventListener("click", () => add(state.currentIp));
+		byId("allowedIpsList").addEventListener("click", (event) => {
+			const button = event.target.closest("button[data-allowed-ip-remove]");
+			if (!button) return;
+			draft = draft.filter((network) => network !== button.dataset.allowedIpRemove);
+			render();
+		});
+		byId("allowedIpsSaveForm").addEventListener("submit", save);
+	}
+
+	return { load, bind };
 }
 
 let searchCatalog = null;

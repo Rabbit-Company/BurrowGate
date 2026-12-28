@@ -1162,6 +1162,13 @@ form.grid label {
 .site-list-item.api-token-item .site-list-actions .button {
 	width: 100%;
 }
+.settings-list {
+	display: grid;
+	gap: 10px;
+	margin: 0 0 14px;
+	padding: 0;
+	list-style: none;
+}
 .empty-state-inline {
 	color: #64748b;
 	padding: 28px 0;

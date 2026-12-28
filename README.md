@@ -357,6 +357,7 @@ BurrowGate checks GitHub Releases for a newer stable version every hour (`BG_UPD
 | `DATABASE_URL`                            | `sqlite://./data/burrowgate.db`      | Bun.SQL database URL                                                                            |
 | `BG_ADMIN_USERNAME`                       | `admin`                              | Dashboard username                                                                              |
 | `BG_ADMIN_PASSWORD`                       | generated                            | Dashboard password                                                                              |
+| `BG_ADMIN_ALLOWLIST_RESET`                | unset                                | Username whose allowed IP addresses are cleared at startup. See `docs/ALLOWED_IPS.md`           |
 | `BG_COOKIE_SECURE`                        | `auto`                               | Use secure cookies on HTTPS and ordinary cookies on HTTP                                        |
 | `BG_MASTER_KEY`                           | generated                            | Encrypts certificate and ACME private keys                                                      |
 | `BG_FILE_LOGGING_ENABLED`                 | `false`                              | Store structured application logs in node-local daily text files                                |
@@ -648,7 +649,7 @@ Each protected site can require a BurrowGate user login after the browser challe
 
 Proxy authentication uses the existing HTTP-only BurrowGate session, so an application's `Authorization: Basic` or `Authorization: Bearer` header remains available to the origin. An optional setting sends the authenticated username in client-spoof-resistant, HMAC-signed identity headers and browser-readable signed cookies. Passwords are never forwarded.
 
-See [`docs/ACCESS_LISTS.md`](docs/ACCESS_LISTS.md), [`docs/TWO_FACTOR_AUTH.md`](docs/TWO_FACTOR_AUTH.md), and the separate frontend/API flow in [`docs/CROSS_SITE_AUTH.md`](docs/CROSS_SITE_AUTH.md).
+See [`docs/ACCESS_LISTS.md`](docs/ACCESS_LISTS.md), [`docs/TWO_FACTOR_AUTH.md`](docs/TWO_FACTOR_AUTH.md), [`docs/ALLOWED_IPS.md`](docs/ALLOWED_IPS.md), and the separate frontend/API flow in [`docs/CROSS_SITE_AUTH.md`](docs/CROSS_SITE_AUTH.md).
 
 ## Challenge Providers
 

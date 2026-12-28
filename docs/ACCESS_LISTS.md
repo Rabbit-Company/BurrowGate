@@ -12,7 +12,7 @@ When access authentication is enabled, BurrowGate evaluates a request in this or
 4. Route rate limiting.
 5. The upstream proxy.
 
-The challenge is completed before a password is checked. Password attempts are additionally limited per site, IP address, and username. Passwords are hashed with Argon2id and verification only runs on the login endpoint. Proxied requests use the resulting opaque BurrowGate session.
+The challenge is completed before a password is checked. Password attempts are additionally limited per site and IP address. They are not limited per username, so nobody can lock a member out by failing logins with that member's name. Passwords are hashed with Argon2id and verification only runs on the login endpoint. Proxied requests use the resulting opaque BurrowGate session.
 
 For `GET` and `HEAD`, unauthenticated browsers are redirected through the challenge and login pages. Non-replayable methods and WebSocket handshakes receive `428` with a `BurrowGate-Verification` or `BurrowGate-Login` response header so the client can complete the prerequisite before retrying.
 
@@ -25,6 +25,7 @@ Creating a user creates one global identity and assigns it to the selected site.
 - Removing a membership revokes that user's sessions for the selected site.
 - Removing the final membership permanently removes the global identity.
 - BurrowGate prevents an enabled access list from being left without an active user.
+- A member can be limited to signing in from certain IP addresses on every assigned site. See [Allowed IP addresses](ALLOWED_IPS.md).
 
 ## Application authorization
 

@@ -28,6 +28,8 @@ import { recordEvent } from "../services/event-service.ts";
 import { clearAccessSessionCookies, findAccessSession, userAgentHash } from "../services/session-service.ts";
 import { resolveSiteForHost } from "../services/site-service.ts";
 import { enrollmentUri, generateSecret, qrSvg, verifyCode as verifyTotpCode } from "../services/totp-service.ts";
+import { Logger } from "../logger.ts";
+import { signInAllowedFrom } from "../services/login-allowlist-service.ts";
 import type { AccessSessionRecord, AccessUserRecord, SiteRecord } from "../types.ts";
 import { accessLoginPage, accessTwoFactorEnrollPage, accessTwoFactorVerifyPage } from "../ui/access-login-page.ts";
 import { randomId, sha256Hex } from "../utils/crypto.ts";
@@ -287,6 +289,20 @@ export function registerAccessRoutes(app: Web<any>): void {
 		if (!session) return Response.redirect(new URL(loginPath("/"), ctx.req.url).href, 302);
 		try {
 			const { user, returnPath, sid } = await completeAccessSsoLogin(site.id, session.id, url.searchParams);
+			if (!signInAllowedFrom(user.allowed_ips, ip)) {
+				Logger.warn("Access-list SSO sign-in blocked by the IP allowlist", { siteId: site.id, ip, userId: user.id, username: user.username });
+				await recordEvent({
+					siteId: site.id,
+					sessionId: session.id,
+					ip,
+					method: "GET",
+					path: "/_burrowgate/access/sso/callback",
+					status: 403,
+					decision: "access-login-failed",
+					latencyMs: 0,
+				});
+				return htmlResponse(accessLoginPage(site, returnPath, "Sign-in is not allowed from this IP address.", await siteSsoLoginInfo(site.id)), 403);
+			}
 			const cookies = await issueAccessSession(ctx, site, session, user, sid);
 			await recordEvent({
 				siteId: site.id,

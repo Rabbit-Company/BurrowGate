@@ -53,6 +53,46 @@ export const identityPaths: Record<string, PathItemObject> = {
 			},
 		},
 	},
+	"/me/allowed-ips": {
+		get: {
+			summary: "Read your own IP allowlist",
+			tags: ["Account"],
+			operationId: "getOwnAllowedIps",
+			responses: {
+				"200": jsonResponse("", {
+					type: "object",
+					required: ["allowedIps", "currentIp", "passwordRequired"],
+					properties: {
+						allowedIps: { type: "array", items: { type: "string" } },
+						currentIp: { type: ["string", "null"], description: "The address this request came from, as BurrowGate sees it." },
+						passwordRequired: { type: "boolean", description: "False for accounts created by single sign-on, which have no password to confirm with." },
+					},
+				}),
+				"401": errorResponse("Not signed in."),
+			},
+		},
+		put: {
+			summary: "Replace your own IP allowlist",
+			description:
+				"Password and single sign-on logins from any other address are refused with the same message as a wrong password. Sessions that are already signed in and API tokens keep working. The list must include the address of this request. Send an empty array to allow sign-in from anywhere.",
+			tags: ["Account"],
+			operationId: "replaceOwnAllowedIps",
+			requestBody: jsonBody({
+				type: "object",
+				required: ["allowedIps"],
+				properties: {
+					allowedIps: { type: "array", items: { type: "string" }, maxItems: 50, description: "IP addresses or CIDR ranges." },
+					currentPassword: { type: "string", description: "Required unless the account was created by single sign-on." },
+				},
+			}),
+			responses: {
+				"200": jsonResponse("", { type: "object", required: ["allowedIps"], properties: { allowedIps: { type: "array", items: { type: "string" } } } }),
+				"400": errorResponse("An entry is invalid, the list leaves out the current address, or the current password is incorrect."),
+				"401": errorResponse("Not signed in."),
+				"403": errorResponse("CSRF validation failed (session-authenticated requests only)."),
+			},
+		},
+	},
 	"/me/webauthn": {
 		get: {
 			summary: "List your own security keys",
@@ -265,6 +305,21 @@ export const identityPaths: Record<string, PathItemObject> = {
 				"Administrator only. Clears the user's TOTP enrollment, recovery codes, and all WebAuthn credentials, forces re-enrollment on next login, and revokes all of the target user's existing sessions.",
 			tags: ["Admin users"],
 			operationId: "resetAdminUserTwoFactor",
+			parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+			responses: {
+				"200": jsonResponse("", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),
+				"401": errorResponse("Not signed in."),
+				"403": errorResponse("Administrator access required, or CSRF validation failed."),
+				"404": errorResponse("Admin user not found."),
+			},
+		},
+	},
+	"/users/{id}/allowed-ips": {
+		delete: {
+			summary: "Clear another admin user's IP allowlist",
+			description: "Administrator only. Lets the user sign in from any address again. Their sessions are not affected.",
+			tags: ["Admin users"],
+			operationId: "clearAdminUserAllowedIps",
 			parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
 			responses: {
 				"200": jsonResponse("", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),

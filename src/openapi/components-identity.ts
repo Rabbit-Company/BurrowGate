@@ -15,6 +15,7 @@ export const identitySchemas: Record<string, JsonSchema> = {
 			"updatedAt",
 			"sitePermissions",
 			"streamPermissions",
+			"allowedIps",
 		],
 		properties: {
 			id: { type: "string" },
@@ -41,6 +42,12 @@ export const identitySchemas: Record<string, JsonSchema> = {
 					required: ["streamId", "level"],
 					properties: { streamId: { type: "string" }, level: { type: "string", enum: ["viewer", "manager"] } },
 				},
+			},
+			allowedIps: {
+				type: "array",
+				items: { type: "string" },
+				maxItems: 50,
+				description: "IP addresses and CIDR ranges sign-in is allowed from, in canonical form. Empty means sign-in is allowed from anywhere.",
 			},
 		},
 	},
