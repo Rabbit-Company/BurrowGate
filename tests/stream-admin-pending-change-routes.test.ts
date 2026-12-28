@@ -7,23 +7,13 @@ import { registerPendingChangeApplier } from "../src/services/pending-change-ser
 import { createAdminSession } from "../src/services/session-service.ts";
 import { streamProxyManager } from "../src/services/stream-proxy-service.ts";
 import { applyPendingStreamChange } from "../src/services/stream-service.ts";
+import { unusedStreamPort } from "./helpers/stream-port.ts";
 
 const app = new Web();
 registerStreamAdminRoutes(app);
 registerPendingChangeApplier("stream", applyPendingStreamChange);
 
 const createdStreamIds = new Set<string>();
-
-function availableTcpPort(): number {
-	const probe = Bun.listen({
-		hostname: "0.0.0.0",
-		port: 0,
-		socket: { data() {} },
-	});
-	const port = probe.port;
-	probe.stop(true);
-	return port;
-}
 
 afterEach(async () => {
 	for (const streamId of createdStreamIds) {
@@ -46,7 +36,7 @@ function req(path: string, cookie: string, init: RequestInit = {}): Request {
 }
 
 async function createStream(cookie: string, overrides: Record<string, unknown> = {}): Promise<{ id: string; incomingPort: number }> {
-	const port = availableTcpPort();
+	const port = await unusedStreamPort("0.0.0.0");
 	const response = await app.handle(
 		req("", cookie, {
 			method: "POST",
@@ -81,7 +71,7 @@ describe("stream pending-change routes", () => {
 	test("a restart-required edit with a future effectiveAt stages it and leaves the live port unchanged", async () => {
 		const cookie = await administratorCookie();
 		const stream = await createStream(cookie);
-		const newPort = availableTcpPort();
+		const newPort = await unusedStreamPort("0.0.0.0");
 		const effectiveAt = Date.now() + 3_600_000;
 
 		const putResponse = await app.handle(
@@ -144,7 +134,7 @@ describe("stream pending-change routes", () => {
 	test("apply-now applies the change immediately and clears the pending row", async () => {
 		const cookie = await administratorCookie();
 		const stream = await createStream(cookie);
-		const newPort = availableTcpPort();
+		const newPort = await unusedStreamPort("0.0.0.0");
 		await app.handle(
 			req(`/${stream.id}`, cookie, {
 				method: "PUT",
@@ -172,7 +162,7 @@ describe("stream pending-change routes", () => {
 	test("a failed change is visible in the list and can be retried or dismissed via the routes", async () => {
 		const cookie = await administratorCookie();
 		const stream = await createStream(cookie);
-		const newPort = availableTcpPort();
+		const newPort = await unusedStreamPort("0.0.0.0");
 		const putResponse = await app.handle(
 			req(`/${stream.id}`, cookie, {
 				method: "PUT",
@@ -220,7 +210,7 @@ describe("stream pending-change routes", () => {
 	test("cancelling a pending change leaves the live stream unchanged", async () => {
 		const cookie = await administratorCookie();
 		const stream = await createStream(cookie);
-		const newPort = availableTcpPort();
+		const newPort = await unusedStreamPort("0.0.0.0");
 		await app.handle(
 			req(`/${stream.id}`, cookie, {
 				method: "PUT",

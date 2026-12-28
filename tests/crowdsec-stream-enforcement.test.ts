@@ -7,6 +7,7 @@ import { StreamProxyManager } from "../src/services/stream-proxy-service.ts";
 import { flushStreamMonitoring } from "../src/services/stream-monitoring-service.ts";
 import { buildStream } from "../src/services/stream-service.ts";
 import type { StreamRecord } from "../src/types.ts";
+import { unusedStreamPort } from "./helpers/stream-port.ts";
 
 const managers: Array<{ manager: StreamProxyManager; id: string }> = [];
 const origins: Array<{ stop(force?: boolean): void | Promise<void> }> = [];
@@ -15,7 +16,10 @@ const sockets = new Set<Socket>();
 afterEach(async () => {
 	for (const socket of sockets) socket.destroy();
 	sockets.clear();
-	for (const { manager, id } of managers.splice(0)) await manager.remove(id);
+	for (const { manager, id } of managers.splice(0)) {
+		await manager.remove(id);
+		await repository.deleteStream(id);
+	}
 	for (const origin of origins.splice(0)) await origin.stop(true);
 	crowdSecDecisions.clear();
 });
@@ -52,16 +56,9 @@ function startOrigin(): { port: number } {
 	return { port: server.port };
 }
 
-async function freePort(): Promise<number> {
-	const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {}, open() {}, close() {}, error() {} } });
-	const port = probe.port;
-	probe.stop(true);
-	return port;
-}
-
 async function startStream(crowdSecPolicy: unknown): Promise<{ manager: StreamProxyManager; record: StreamRecord; port: number }> {
 	const origin = startOrigin();
-	const port = await freePort();
+	const port = await unusedStreamPort();
 	const record = await buildStream({ name: `cs-stream-${crypto.randomUUID()}`, incomingPort: port, forwardHost: "127.0.0.1", forwardPort: origin.port });
 	record.crowdsec_policy_json = serializeStreamCrowdSecPolicy(crowdSecPolicy);
 	await repository.saveStream(record);
