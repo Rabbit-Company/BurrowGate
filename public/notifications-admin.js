@@ -1,4 +1,6 @@
-import { enhanceSearchInput, reportSearch } from "/_burrowgate/static/admin-shared.js";
+import { formatDateTime } from "./ui/date-format.js";
+import { showToast } from "./ui/toast.js";
+import { enhanceSearchInput, reportSearch } from "./admin-shared.js";
 const ADMIN_API = "/_burrowgate/api/admin";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const byId = (id) => document.getElementById(id);
@@ -13,8 +15,7 @@ function truncate(value, length = 72) {
 
 function formatDate(value) {
 	if (value === null || value === undefined) return "-";
-	const date = new Date(Number(value));
-	return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
+	return formatDateTime(value);
 }
 
 function formatNumber(value) {
@@ -49,14 +50,6 @@ async function api(path, options = {}) {
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error ?? "Request failed");
 	return data;
-}
-
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
 }
 
 let sites = [];
@@ -183,7 +176,7 @@ async function loadSiteNotificationLog() {
 		byId("siteNotifLog").innerHTML = '<tr><td colspan="5" class="empty-cell">Select a site to load its notifications.</td></tr>';
 		return;
 	}
-	byId("siteNotifLog").innerHTML = '<tr><td colspan="5" class="empty-cell"><span class="spinner"></span> Loading...</td></tr>';
+	byId("siteNotifLog").innerHTML = '<tr><td colspan="5" class="empty-cell"><span class="spinner"></span> Loading</td></tr>';
 	try {
 		const result = await api(
 			`/sites/${encodeURIComponent(selectedSiteId)}/notifications?${queryString({
@@ -217,7 +210,7 @@ async function loadStreamNotificationLog() {
 		byId("streamNotifLog").innerHTML = '<tr><td colspan="5" class="empty-cell">Select a stream to load its notifications.</td></tr>';
 		return;
 	}
-	byId("streamNotifLog").innerHTML = '<tr><td colspan="5" class="empty-cell"><span class="spinner"></span> Loading...</td></tr>';
+	byId("streamNotifLog").innerHTML = '<tr><td colspan="5" class="empty-cell"><span class="spinner"></span> Loading</td></tr>';
 	try {
 		const result = await api(
 			`/streams/notifications?${queryString({

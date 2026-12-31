@@ -330,7 +330,7 @@ Check the [releases page](https://github.com/Rabbit-Company/BurrowGate/releases)
 
 ## Update Notifications
 
-BurrowGate checks GitHub Releases for a newer stable version every hour (`BG_UPDATE_CHECK_INTERVAL_HOURS`, default `1`) and shows an **Update available** badge next to the version number in the dashboard header when one is found. Clicking it opens the release notes and a link to the release on GitHub. There is no automatic download or restart. Disable the check entirely with `BG_UPDATE_CHECK_ENABLED=false`, useful for air-gapped deployments. See [`docs/UPDATE_CHECKS.md`](docs/UPDATE_CHECKS.md).
+BurrowGate checks GitHub Releases for a newer stable version every hour (`BG_UPDATE_CHECK_INTERVAL_HOURS`, default `1`) and shows the result beside the version number at the bottom of the dashboard sidebar: **Up to date**, or the newer version when one is found. Clicking it opens the release notes and a link to the release on GitHub. There is no automatic download or restart. Disable the check entirely with `BG_UPDATE_CHECK_ENABLED=false`, useful for air-gapped deployments. See [`docs/UPDATE_CHECKS.md`](docs/UPDATE_CHECKS.md).
 
 ## Configuration
 

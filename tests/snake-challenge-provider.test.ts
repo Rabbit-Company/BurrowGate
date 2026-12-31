@@ -105,8 +105,8 @@ describe("snakeProvider", () => {
 		const defaults = await snakeProvider.create(context, { gridSize: 20, applesRequired: 4 });
 		expect(defaults.publicData.backgroundColor).toBe("#0b1220");
 		expect(defaults.publicData.appleColor).toBe("#22d3ee");
-		expect(defaults.publicData.snakeColor).toBe("#7c3aed");
-		expect(defaults.publicData.snakeHeadColor).toBe("#a78bfa");
+		expect(defaults.publicData.snakeColor).toBe("#2563eb");
+		expect(defaults.publicData.snakeHeadColor).toBe("#60a5fa");
 
 		const custom = await snakeProvider.create(context, {
 			gridSize: 20,

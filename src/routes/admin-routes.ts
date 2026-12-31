@@ -314,6 +314,14 @@ function metricBucketSize(durationMs: number): number {
 	return METRIC_BUCKETS_MS.find((candidate) => candidate >= minimum) ?? 604_800_000;
 }
 
+function overviewTrendBucketSize(durationMs: number): number {
+	const minimum = Math.max(60_000, Math.ceil(durationMs / 40));
+	return METRIC_BUCKETS_MS.find((candidate) => candidate >= minimum) ?? 604_800_000;
+}
+
+const HOURLY_BUCKET_MS = 3_600_000;
+const AVAILABILITY_ORIGIN_LIMIT = 12;
+
 async function sitesVisibleToUser(user: AuthenticatedAdmin): Promise<SiteRecord[]> {
 	return isAdministrator(user) ? repository.allSites() : repository.adminSitesForUser(user.id);
 }
@@ -734,46 +742,6 @@ export function registerAdminRoutes(app: Web<any>): void {
 
 	app.get("/_burrowgate/admin", async (ctx) =>
 		(await getAdminSession(ctx.req)) ? htmlResponse(adminPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
-	);
-
-	app.get(
-		"/_burrowgate/static/chart.umd.js",
-		() =>
-			new Response(Bun.file("node_modules/chart.js/dist/chart.umd.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" },
-			}),
-	);
-
-	app.get(
-		"/_burrowgate/static/admin.js",
-		() =>
-			new Response(Bun.file("public/admin.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
-	app.get(
-		"/_burrowgate/static/update-check.js",
-		() =>
-			new Response(Bun.file("public/update-check.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
-	app.get(
-		"/_burrowgate/static/webauthn-client.js",
-		() =>
-			new Response(Bun.file("public/webauthn-client.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
-	app.get(
-		"/_burrowgate/static/admin-shared.js",
-		() =>
-			new Response(Bun.file("public/admin-shared.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
 	);
 
 	app.get("/_burrowgate/static/world.svg", (ctx) => {
@@ -1691,7 +1659,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const { user } = guarded;
 		const selection = await selectedSite(new URL(ctx.req.url), user);
 		if (selection.error) return selection.error;
-		if (!selection.site) return jsonResponse({ metrics: staticAssetCache.metrics(), site: null });
+		if (!selection.site) return jsonResponse({ metrics: staticAssetCache.metrics(await tabScopeSiteIds(user)), site: null });
 		return jsonResponse({ metrics: staticAssetCache.metrics(selection.site.id), site: siteView(selection.site) });
 	});
 
@@ -2295,9 +2263,34 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const selection = await selectedSite(url, user);
 		if (selection.error) return selection.error;
 		const range = requestedDateRange(url);
+		const scopeSiteId = await metricsScopeSiteId(selection, user);
+		const retentionDays = selection.site?.event_retention_days ?? config.eventRetentionDays;
+		const previousSince = range.since - range.durationMs;
+		const previousKept = previousSince >= Date.now() - retentionDays * 86_400_000;
+		const trendBucketMs = overviewTrendBucketSize(range.durationMs);
+		const [overview, previous, trend] = await Promise.all([
+			repository.overview(scopeSiteId, range.since, range.until),
+			previousKept ? repository.overviewTotals(scopeSiteId, previousSince, range.since - 1) : null,
+			repository.overviewTrend(scopeSiteId, range.since, range.until, trendBucketMs),
+		]);
 		return jsonResponse({
-			...(await repository.overview(await metricsScopeSiteId(selection, user), range.since, range.until)),
-			retentionDays: selection.site?.event_retention_days ?? config.eventRetentionDays,
+			...overview,
+			previous: previous
+				? {
+						requests24h: previous.requests,
+						uniqueIps24h: previous.uniqueIps,
+						blocked24h: previous.blocked,
+						errors24h: previous.errors,
+						averageLatency24h: Math.round(previous.averageLatency),
+						challenges24h: previous.challenges,
+						cacheLookups: previous.cacheHits + previous.cacheMisses,
+						cacheHitRatio: previous.cacheHits + previous.cacheMisses > 0 ? previous.cacheHits / (previous.cacheHits + previous.cacheMisses) : 0,
+						rangeFrom: previousSince,
+						rangeTo: range.since - 1,
+					}
+				: null,
+			trend: { bucketMs: trendBucketMs, points: trend },
+			retentionDays,
 			defaultPageSize: config.adminPageSize,
 			site: selection.site ? siteView(selection.site) : null,
 			originHealth: selection.site ? originHealthManager.summary(selection.site.id) : null,
@@ -2332,6 +2325,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 					"sites",
 					"connectivity",
 					"health",
+					"hourly",
 					"system-cpu",
 					"system-memory",
 					"system-disk",
@@ -2568,8 +2562,45 @@ export function registerAdminRoutes(app: Web<any>): void {
 			});
 		}
 
+		if (section === "hourly") {
+			const series = await repository.hourlyRequestMetrics(scopeSiteId, since, until);
+			const heatmap = (title: string, subtitle: string, key: "requests" | "blocked", label: string) => ({
+				title,
+				subtitle,
+				type: "heatmap",
+				timeSeries: true,
+				valueFormat: "number",
+				emptyMessage: "No traffic in this range.",
+				datasets: [{ key, label }],
+				data: series,
+			});
+			return jsonResponse({
+				...base,
+				bucketMs: HOURLY_BUCKET_MS,
+				bucketCount: series.length,
+				primary: heatmap("Requests by hour and weekday", "Average requests in each hour of the week, in your time zone", "requests", "Requests"),
+				secondary: heatmap("Blocked by hour and weekday", "Average blocked requests in each hour of the week, in your time zone", "blocked", "Blocked"),
+				breakdown: [],
+			});
+		}
+
 		if (section === "health") {
-			const metrics = await repository.originLatencyMetrics(scopeSiteId, since, until, bucketMs);
+			const [metrics, availability, origins, sites] = await Promise.all([
+				repository.originLatencyMetrics(scopeSiteId, since, until, bucketMs),
+				repository.originAvailabilityMetrics(scopeSiteId, since, until, bucketMs),
+				repository.allOrigins(),
+				selection.site ? [selection.site] : repository.allSites(),
+			]);
+			const originNames = new Map(origins.map((origin) => [origin.id, origin.name]));
+			const siteNames = new Map(sites.map((site) => [site.id, site.name]));
+			const checkedOrigins = [...availability.origins].sort(
+				(left, right) => right.timeouts / right.checks - left.timeouts / left.checks || left.id.localeCompare(right.id),
+			);
+			const shownOrigins = checkedOrigins.slice(0, AVAILABILITY_ORIGIN_LIMIT);
+			const originLabel = (origin: { id: string; siteId: string }) => {
+				const name = originNames.get(origin.id) ?? "Removed origin";
+				return selection.site ? name : `${siteNames.get(origin.siteId) ?? "Removed site"} / ${name}`;
+			};
 			return jsonResponse({
 				...base,
 				primary: {
@@ -2595,6 +2626,22 @@ export function registerAdminRoutes(app: Web<any>): void {
 					emptyMessage: "No health checks in this range.",
 					datasets: [{ key: "timeoutPct", label: "Timeout %" }],
 					data: metrics.series,
+				},
+				availability: {
+					title: "Origin availability",
+					subtitle:
+						checkedOrigins.length > shownOrigins.length
+							? `Share of health checks answered, for the ${shownOrigins.length} origins with the most failed checks out of ${checkedOrigins.length}`
+							: "Share of health checks answered by each origin per interval",
+					type: "strip",
+					timeSeries: true,
+					valueFormat: "percentage",
+					emptyMessage: "No health checks in this range.",
+					datasets: shownOrigins.map((origin) => ({ key: origin.id, label: originLabel(origin) })),
+					data: availability.series.map((point) => ({
+						bucket: point.bucket,
+						...Object.fromEntries(shownOrigins.map((origin) => [origin.id, point.values[origin.id] ?? null])),
+					})),
 				},
 				breakdown: [],
 			});
@@ -2917,6 +2964,40 @@ export function registerAdminRoutes(app: Web<any>): void {
 				data: metrics.series,
 			},
 			breakdown: metrics.decisions.map((item) => ({ label: item.decision, count: item.count })),
+			statuses: {
+				title: "Responses by status class",
+				subtitle: "Responses grouped by the first digit of their status code",
+				type: "bar",
+				timeSeries: true,
+				valueFormat: "number",
+				emptyMessage: "No traffic in this range.",
+				datasets: [
+					{ key: "status2xx", label: "2xx success" },
+					{ key: "status3xx", label: "3xx redirect" },
+					{ key: "status4xx", label: "4xx client error" },
+					{ key: "status5xx", label: "5xx server error" },
+					...(metrics.statuses.some((point) => point.statusOther > 0) ? [{ key: "statusOther", label: "Other" }] : []),
+				],
+				data: metrics.statuses,
+			},
+			latencyBands: {
+				title: "Latency distribution",
+				subtitle: "Requests per interval, grouped by how long they took to answer",
+				type: "bar",
+				timeSeries: true,
+				valueFormat: "number",
+				emptyMessage: "No latency data in this range.",
+				datasets: [
+					{ key: "under50", label: "Under 50 ms" },
+					{ key: "from50", label: "50 to 100 ms" },
+					{ key: "from100", label: "100 to 250 ms" },
+					{ key: "from250", label: "250 to 500 ms" },
+					{ key: "from500", label: "500 ms to 1 s" },
+					{ key: "from1000", label: "1 to 2.5 s" },
+					{ key: "from2500", label: "Over 2.5 s" },
+				],
+				data: metrics.latencyBands,
+			},
 			methods: {
 				title: "Requests by method",
 				subtitle: "HTTP methods used in the selected range",

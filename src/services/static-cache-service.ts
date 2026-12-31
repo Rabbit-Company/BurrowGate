@@ -410,13 +410,18 @@ export class StaticAssetCache {
 		return removed;
 	}
 
-	metrics(siteId?: string): StaticCacheMetrics {
-		const selected = siteId ? [this.siteCounters(siteId)] : [...this.counters.values()];
+	metrics(scope?: string | readonly string[]): StaticCacheMetrics {
+		const siteIds = scope === undefined ? undefined : typeof scope === "string" ? [scope] : scope;
+		const selected = siteIds ? siteIds.map((siteId) => this.siteCounters(siteId)) : [...this.counters.values()];
 		const counters = selected.reduce((total, item) => {
 			for (const key of Object.keys(total) as Array<keyof CacheCounters>) total[key] += item[key];
 			return total;
 		}, emptyCounters());
-		const storage = siteId ? this.storageForSite(siteId) : { entries: this.entries.size, bytes: this.totalBytes };
+		const storage = siteIds
+			? siteIds
+					.map((siteId) => this.storageForSite(siteId))
+					.reduce((total, item) => ({ entries: total.entries + item.entries, bytes: total.bytes + item.bytes }), { entries: 0, bytes: 0 })
+			: { entries: this.entries.size, bytes: this.totalBytes };
 		const lookups = counters.hits + counters.misses;
 		return { ...counters, ...storage, hitRatio: lookups > 0 ? counters.hits / lookups : 0, maxEntries: this.limits.maxEntries, maxBytes: this.limits.maxBytes };
 	}

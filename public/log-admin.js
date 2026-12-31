@@ -1,21 +1,14 @@
-import { enhanceSearchInput, reportSearch } from "/_burrowgate/static/admin-shared.js";
+import { showToast } from "./ui/toast.js";
+import { confirmAction } from "./ui/confirm.js";
+import { enhanceSearchInput, reportSearch } from "./admin-shared.js";
+import { axisTimeLabel, renderChart } from "./charts/chart.js";
 const ADMIN_API = "/_burrowgate/api/admin";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const DATE_TIME_FORMAT_STORAGE_KEY = "burrowgate.admin.date-time-format";
 const DATE_TIME_FORMATS = new Set(["iso-24", "dmy-24", "mdy-12", "browser"]);
 const LEVELS = ["error", "warn", "audit", "info", "http", "debug", "verbose", "silly"];
+const LEVEL_CHART_COLORS = { error: "red", warn: "amber", audit: "pink", info: "blue", http: "green", debug: "teal", verbose: "slate", silly: "orange" };
 const LEVEL_LABELS = { error: "Error", warn: "Warning", audit: "Audit", info: "Info", http: "HTTP", debug: "Debug", verbose: "Verbose", silly: "Silly" };
-const LEVEL_COLORS = {
-	error: "#f43f5e",
-	warn: "#f59e0b",
-	audit: "#a78bfa",
-	info: "#22d3ee",
-	http: "#22c55e",
-	debug: "#64748b",
-	verbose: "#94a3b8",
-	silly: "#475569",
-};
-
 const byId = (id) => document.getElementById(id);
 const escapeHtml = (value) =>
 	String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -30,7 +23,7 @@ function formatNumber(value) {
 
 function truncate(value, length = 120) {
 	const text = String(value ?? "");
-	return text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text;
+	return text.length > length ? `${text.slice(0, Math.max(0, length - 3))}...` : text;
 }
 
 function formatBytes(value) {
@@ -88,14 +81,6 @@ function toDateTimeLocal(value) {
 	return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}T${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
 }
 
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
-}
-
 function markUpdated(prefix = "Updated") {
 	byId("lastUpdated").textContent = `${prefix} ${formatTime()}`;
 }
@@ -124,7 +109,6 @@ let selectedRangeTo = 0;
 let dateRangeIsAutomatic = true;
 let logPage = 1;
 let currentResult = null;
-let logChart = null;
 let logRequestId = 0;
 let canManage = false;
 
@@ -182,7 +166,7 @@ function metadataText(metadata) {
 	} catch {
 		text = String(metadata);
 	}
-	return text.length > 4_000 ? `${text.slice(0, 3_999)}…` : text;
+	return text.length > 4_000 ? `${text.slice(0, 3_997)}...` : text;
 }
 
 function renderRows(result) {
@@ -206,148 +190,35 @@ function renderRows(result) {
 		: "No uncompressed daily log files are available. Compressed archives are download-only.";
 }
 
-function metricLabel(bucket) {
-	const date = new Date(Number(bucket));
-	if (selectedRangeTo - selectedRangeFrom >= 86_400_000) {
-		return date.toLocaleString([], {
-			month: "short",
-			day: "numeric",
-			hour: "2-digit",
-			minute: "2-digit",
-			hour12: dateTimeFormat === "browser" ? undefined : dateTimeFormat === "mdy-12",
-		});
-	}
-	return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: dateTimeFormat === "browser" ? undefined : dateTimeFormat === "mdy-12" });
-}
-
-const rangeSelectionPlugin = {
-	id: "burrowgateLogRangeSelection",
-	afterDatasetsDraw(chart) {
-		const selection = chart.$rangeSelection;
-		if (!selection?.dragging) return;
-		const { ctx, chartArea } = chart;
-		const left = Math.max(chartArea.left, Math.min(selection.startX, selection.currentX));
-		const right = Math.min(chartArea.right, Math.max(selection.startX, selection.currentX));
-		ctx.save();
-		ctx.fillStyle = "rgba(139, 92, 246, 0.18)";
-		ctx.strokeStyle = "rgba(167, 139, 250, 0.9)";
-		ctx.fillRect(left, chartArea.top, Math.max(0, right - left), chartArea.bottom - chartArea.top);
-		ctx.strokeRect(left + 0.5, chartArea.top + 0.5, Math.max(0, right - left - 1), chartArea.bottom - chartArea.top - 1);
-		ctx.restore();
-	},
-};
-
-function attachRangeSelection(chart, result) {
-	const canvas = chart.canvas;
-	canvas.$rangeCleanup?.();
-	if (result.series.length < 2) return;
-	const selection = { dragging: false, startX: 0, currentX: 0, pointerId: null };
-	chart.$rangeSelection = selection;
-	const canvasX = (event) => {
-		const rect = canvas.getBoundingClientRect();
-		return (event.clientX - rect.left) * (chart.width / rect.width);
-	};
-	const inside = (x, clientY) => {
-		const rect = canvas.getBoundingClientRect();
-		const y = (clientY - rect.top) * (chart.height / rect.height);
-		return x >= chart.chartArea.left && x <= chart.chartArea.right && y >= chart.chartArea.top && y <= chart.chartArea.bottom;
-	};
-	const stop = () => {
-		selection.dragging = false;
-		selection.pointerId = null;
-		chart.draw();
-	};
-	const down = (event) => {
-		if (event.button !== 0) return;
-		const x = canvasX(event);
-		if (!inside(x, event.clientY)) return;
-		selection.dragging = true;
-		selection.startX = x;
-		selection.currentX = x;
-		selection.pointerId = event.pointerId;
-		canvas.setPointerCapture?.(event.pointerId);
-		event.preventDefault();
-		chart.draw();
-	};
-	const move = (event) => {
-		if (!selection.dragging || selection.pointerId !== event.pointerId) return;
-		selection.currentX = canvasX(event);
-		event.preventDefault();
-		chart.draw();
-	};
-	const up = (event) => {
-		if (!selection.dragging || selection.pointerId !== event.pointerId) return;
-		selection.currentX = canvasX(event);
-		if (Math.abs(selection.currentX - selection.startX) < 8) return stop();
-		const scale = chart.scales.x;
-		const left = Math.max(chart.chartArea.left, Math.min(selection.startX, selection.currentX));
-		const right = Math.min(chart.chartArea.right, Math.max(selection.startX, selection.currentX));
-		const startIndex = Math.max(0, Math.min(result.series.length - 1, Math.floor(Number(scale.getValueForPixel(left)))));
-		const endIndex = Math.max(startIndex, Math.min(result.series.length - 1, Math.ceil(Number(scale.getValueForPixel(right)))));
-		const from = Math.max(selectedRangeFrom, Number(result.series[startIndex]?.bucket ?? selectedRangeFrom));
-		const to = Math.min(selectedRangeTo, Number(result.series[endIndex]?.bucket ?? selectedRangeTo) + Number(result.bucketMs));
-		stop();
-		if (to - from >= 60_000) void applyRange(from, to, "Graph selection applied");
-	};
-	canvas.addEventListener("pointerdown", down);
-	canvas.addEventListener("pointermove", move);
-	canvas.addEventListener("pointerup", up);
-	canvas.addEventListener("pointercancel", stop);
-	canvas.$rangeCleanup = () => {
-		canvas.removeEventListener("pointerdown", down);
-		canvas.removeEventListener("pointermove", move);
-		canvas.removeEventListener("pointerup", up);
-		canvas.removeEventListener("pointercancel", stop);
-	};
-}
-
-function renderChart(result) {
-	if (!window.Chart) return;
+function renderLogChart(result) {
 	const totals = Object.fromEntries(LEVELS.map((level) => [level, result.series.reduce((sum, point) => sum + Number(point[level] ?? 0), 0)]));
 	const activeLevels = LEVELS.filter((level) => totals[level] > 0);
-	const shownLevels = activeLevels.length ? activeLevels : ["info"];
-	const styles = getComputedStyle(document.documentElement);
-	const grid = styles.getPropertyValue("--chart-grid").trim() || "#273244";
-	const text = styles.getPropertyValue("--chart-text").trim() || "#94a3b8";
-	logChart?.destroy();
-	logChart = new window.Chart(byId("logChart"), {
+	const rangeDurationMs = selectedRangeTo - selectedRangeFrom;
+	const hour12 = dateTimeFormat === "browser" ? undefined : dateTimeFormat === "mdy-12";
+	const definition = {
 		type: "bar",
-		data: {
-			labels: result.series.map((point) => metricLabel(point.bucket)),
-			datasets: shownLevels.map((level) => ({
-				label: LEVEL_LABELS[level],
-				data: result.series.map((point) => Number(point[level] ?? 0)),
-				backgroundColor: LEVEL_COLORS[level],
-				borderColor: LEVEL_COLORS[level],
-				borderWidth: 1,
-			})),
+		timeSeries: true,
+		valueFormat: "number",
+		title: "Logs by level",
+		subtitle: byId("logChartSubtitle").textContent,
+		datasets: (activeLevels.length ? activeLevels : ["info"]).map((level) => ({ key: level, label: LEVEL_LABELS[level] })),
+		data: result.series,
+	};
+	renderChart(byId("logChart"), definition, {
+		id: "logs:levels",
+		title: definition.title,
+		tools: byId("logChartTools"),
+		format: (value) => formatNumber(Math.round(Number(value))),
+		timeLabel: (bucket, detailed) => (detailed ? formatDate(new Date(Number(bucket))) : axisTimeLabel(bucket, rangeDurationMs, hour12)),
+		bucketMs: Number(result.bucketMs ?? 60_000),
+		colors: LEVEL_CHART_COLORS,
+		emptyMessage: "No searchable logs in this range.",
+		onSelectRange: (from, to) => {
+			const start = Math.max(selectedRangeFrom, from);
+			const end = Math.min(selectedRangeTo, to);
+			if (end - start >= 60_000) void applyRange(start, end, "Graph selection applied");
 		},
-		options: {
-			responsive: true,
-			maintainAspectRatio: false,
-			resizeDelay: 150,
-			animation: false,
-			normalized: true,
-			interaction: { mode: "index", intersect: false },
-			plugins: { legend: { position: "bottom", labels: { color: text, usePointStyle: true, padding: 16 } }, tooltip: { mode: "index", intersect: false } },
-			scales: {
-				x: { stacked: true, grid: { display: false }, ticks: { color: text, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
-				y: { stacked: true, beginAtZero: true, grid: { color: grid }, ticks: { color: text, precision: 0 } },
-			},
-		},
-		plugins: [rangeSelectionPlugin],
 	});
-	attachRangeSelection(logChart, result);
-	const total = LEVELS.reduce((sum, level) => sum + totals[level], 0);
-	byId("logChartEmpty").classList.toggle("hidden", total > 0);
-	byId("logChartSummary").innerHTML = total
-		? LEVELS.filter((level) => totals[level] > 0)
-				.map(
-					(level) =>
-						`<div class="breakdown-row"><div class="row between"><span><i class="log-level-dot" style="background:${LEVEL_COLORS[level]}"></i>${escapeHtml(LEVEL_LABELS[level])}</span><strong>${formatNumber(totals[level])}</strong></div><div class="breakdown-track"><div style="width:${Math.max(1, (totals[level] / Math.max(...Object.values(totals))) * 100)}%;background:${LEVEL_COLORS[level]}"></div></div></div>`,
-				)
-				.join("")
-		: '<p class="muted">No searchable logs in this range.</p>';
 }
 
 async function loadLogs(advanceAutomaticRange = false) {
@@ -356,7 +227,7 @@ async function loadLogs(advanceAutomaticRange = false) {
 		const to = Date.now();
 		setDateRangeInputs(to - 86_400_000, to);
 	}
-	byId("logRows").innerHTML = '<tr><td colspan="4" class="empty-cell"><span class="spinner"></span> Loading...</td></tr>';
+	byId("logRows").innerHTML = '<tr><td colspan="4" class="empty-cell"><span class="spinner"></span> Loading</td></tr>';
 	let result;
 	try {
 		result = await api(
@@ -377,7 +248,7 @@ async function loadLogs(advanceAutomaticRange = false) {
 	}
 	currentResult = result;
 	renderRows(result);
-	renderChart(result);
+	renderLogChart(result);
 	markUpdated();
 }
 
@@ -441,7 +312,7 @@ async function loadArchives() {
 }
 
 async function deleteArchive(name) {
-	if (!confirm(`Permanently delete ${name}? This cannot be undone.`)) return;
+	if (!(await confirmAction(`Permanently delete ${name}? This cannot be undone.`))) return;
 	await api(`/logs/archives/${encodeURIComponent(name)}`, { method: "DELETE" });
 	await loadArchives();
 	showToast("Log archive deleted.");
@@ -492,7 +363,7 @@ function bindActions() {
 		saveDateTimeFormat(event.currentTarget.value);
 		if (currentResult) {
 			renderRows(currentResult);
-			renderChart(currentResult);
+			renderLogChart(currentResult);
 		}
 		void loadArchives().catch((error) => showToast(error.message, "bad"));
 	});
@@ -521,13 +392,6 @@ function bindActions() {
 		await fetch(`${ADMIN_API}/logout`, { method: "POST", headers: mutationHeaders });
 		location.href = "/_burrowgate/admin/login";
 	});
-	window.addEventListener(
-		"pagehide",
-		() => {
-			logChart?.destroy();
-		},
-		{ once: true },
-	);
 }
 
 async function start() {

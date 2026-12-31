@@ -131,7 +131,7 @@
 	const trackColor = challenge.publicData.trackColor || "#1e293b";
 	const targetColor = challenge.publicData.targetColor || "#ff4d4d";
 	const trailColor = challenge.publicData.trailColor || "#22d3ee";
-	const ballColor = challenge.publicData.ballColor || "#7c3aed";
+	const ballColor = challenge.publicData.ballColor || "#2563eb";
 	const backgroundColor = challenge.publicData.backgroundColor || "#0b1220";
 	const track = generatePathPoints(shape, seed, pathWidth);
 

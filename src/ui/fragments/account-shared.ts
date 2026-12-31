@@ -30,7 +30,7 @@ export function apiTokensCardMarkup(): string {
 	return `<article id="apiTokensCard" class="card hidden">
         <div class="pad">
           <h2>API tokens</h2>
-          <p class="muted">A full-access token can do anything your account can do through this dashboard - manage every site and stream you have permission for, exactly as if you were signed in. A read-only monitoring token (for TRMNL and similar tools) can only read aggregate metrics and it cannot change configuration or read secrets, captured requests, or sessions.</p>
+          <p class="muted">A full-access token can do anything your account can do through this dashboard. It can manage every site and stream you have permission for, exactly as if you were signed in. A read-only monitoring token (for TRMNL and similar tools) can only read aggregate metrics and it cannot change configuration or read secrets, captured requests, or sessions.</p>
           <form id="apiTokenForm" class="form-row">
             <label><span>Name</span><input class="input" name="name" maxlength="100" placeholder="TRMNL display" required></label>
             <label><span>Scope</span><select id="apiTokenScope" class="select" name="scope"><option value="full">Full access</option><option value="monitoring">Read-only monitoring</option></select></label>
@@ -38,7 +38,7 @@ export function apiTokensCardMarkup(): string {
             <button class="button align-end" type="submit">Create token</button>
           </form>
           <div id="apiTokenCreated" class="notice hidden" role="status">
-            <p>Copy this token now. It will not be shown again. Store it as securely as a password - a full-access token can do anything your account can do.</p>
+            <p>Copy this token now. It will not be shown again. Store it as securely as a password. A full-access token can do anything your account can do.</p>
             <label><span>New token</span><input id="apiTokenSecret" class="input" type="text" readonly autocomplete="off" spellcheck="false"></label>
             <button id="copyApiToken" class="button secondary compact" type="button">Copy token</button>
             <button id="dismissApiToken" class="button secondary compact" type="button">Done</button>

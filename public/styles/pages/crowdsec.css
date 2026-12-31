@@ -1,0 +1,7 @@
+.connection-actions {
+	margin: 18px 0 6px;
+}
+
+.connection-actions + p {
+	margin: 14px 0 0;
+}

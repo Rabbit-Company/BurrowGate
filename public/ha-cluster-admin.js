@@ -1,3 +1,6 @@
+import { formatDateTime } from "./ui/date-format.js";
+import { showToast } from "./ui/toast.js";
+import { confirmAction } from "./ui/confirm.js";
 const ADMIN_API = "/_burrowgate/api/admin/ha";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const byId = (id) => document.getElementById(id);
@@ -17,17 +20,9 @@ async function api(path, init = {}) {
 	return data;
 }
 
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
-}
-
 function formatSince(timestamp) {
 	if (!timestamp) return "-";
-	return new Date(timestamp).toLocaleString();
+	return formatDateTime(timestamp);
 }
 
 function statusBadge(ok, label) {
@@ -82,7 +77,7 @@ function renderNodes(status) {
 		return;
 	}
 	if (status.role === "replica" && status.primaryReachable === false) {
-		notice.textContent = "The primary is unreachable from this node right now, so the full cluster list isn't available - showing this node's own status only.";
+		notice.textContent = "The primary is unreachable from this node right now, so the full cluster list is not available. Showing this node's own status only.";
 		notice.classList.remove("hidden");
 		byId("nodeRows").innerHTML = '<tr><td colspan="6" class="empty-cell">Primary unreachable.</td></tr>';
 		return;
@@ -91,16 +86,16 @@ function renderNodes(status) {
 	if (status.authorityFence) {
 		notices.push(
 			`This primary observed cluster epoch ${status.authorityFence.observedEpoch} from node "${status.authorityFence.sourceNodeId}", newer than its own epoch, and has durably removed itself from service. ` +
-				"It may be a stale former primary. Confirm the current primary, reconfigure this node as its replica, and restart it; do not clear the fence while its authority is uncertain.",
+				"It may be a stale former primary. Confirm the current primary, reconfigure this node as its replica, and restart it. Do not clear the fence while its authority is uncertain.",
 		);
 	} else if (status.stuckPromotionIntent) {
 		notices.push(
 			`This node is durably write-fenced after an interrupted promotion of "${status.stuckPromotionIntent.targetNodeId}" that hasn't resolved itself. ` +
-				"If that node is now running as primary elsewhere, this node needs manual recovery - see the Failover section of docs/HIGH_AVAILABILITY.md. " +
+				"If that node is now running as primary elsewhere, this node needs manual recovery. See the Failover section of docs/HIGH_AVAILABILITY.md. " +
 				"If it's just slow to reconnect, this will clear on its own once it does.",
 		);
 	} else if (status.fencedForPromotion) {
-		notices.push("A promotion is currently in progress - configuration writes are temporarily paused.");
+		notices.push("A promotion is currently in progress. Configuration writes are temporarily paused.");
 	}
 	if (status.versionCompatible === false) {
 		const mismatches = (status.versionMismatches ?? []).map((node) => `${node.name} (${node.version})`).join(", ");
@@ -127,7 +122,7 @@ function renderNodes(status) {
 					!status.authorityFence && !node.connected
 						? `<button class="button secondary danger forget-node-button" type="button" data-node-id="${escapeHtml(node.nodeId)}" data-node-name="${escapeHtml(node.name)}">Forget</button>`
 						: "";
-				const seen = node.connected ? formatSince(node.connectedAt) : `Offline; last seen ${formatSince(node.lastSeenAt)}`;
+				const seen = node.connected ? formatSince(node.connectedAt) : `Offline, last seen ${formatSince(node.lastSeenAt)}`;
 				return `<tr><td>${nameCell(node.name, node.adminUrl)}</td><td>Replica${node.connected ? "" : " (offline)"}</td><td>${escapeHtml(node.version)}${sameVersion ? "" : ' <span class="badge bad">Mismatch</span>'}</td><td>${escapeHtml(seen)}</td><td>${node.connected ? syncCell(node, status.latestSeq) : '<span class="badge bad">Offline</span>'}</td><td>${promoteButton}${forgetButton}</td></tr>`;
 			}),
 		];
@@ -265,7 +260,7 @@ byId("copyJoinCode").addEventListener("click", async () => {
 });
 
 byId("leaveCluster").addEventListener("click", async () => {
-	const confirmed = confirm(
+	const confirmed = await confirmAction(
 		"Leave this cluster?\n\nThis node will become a standalone primary of a new cluster of one, with a freshly generated join code. It will restart to apply the change.",
 	);
 	if (!confirmed) return;
@@ -286,9 +281,9 @@ byId("nodeRows").addEventListener("click", async (event) => {
 		const nodeId = forgetButton.dataset.nodeId;
 		const nodeName = forgetButton.dataset.nodeName;
 		if (
-			!confirm(
+			!(await confirmAction(
 				`Forget offline node "${nodeName}"?\n\nOnly do this after it has left the cluster or been permanently decommissioned. If it reconnects, it will register again.`,
-			)
+			))
 		)
 			return;
 		forgetButton.disabled = true;
@@ -306,9 +301,9 @@ byId("nodeRows").addEventListener("click", async (event) => {
 	if (!button) return;
 	const nodeId = button.dataset.nodeId;
 	const nodeName = button.dataset.nodeName;
-	const confirmed = confirm(
+	const confirmed = await confirmAction(
 		`Promote "${nodeName}" to primary?\n\nThis restarts every currently-connected node in the cluster, including this one. ` +
-			"Only promote the node that's most recently connected/caught-up - there is no automatic protection against promoting a stale one.",
+			"Only promote the node that's most recently connected and caught up. There is no automatic protection against promoting a stale one.",
 	);
 	if (!confirmed) return;
 	button.disabled = true;

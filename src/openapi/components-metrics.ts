@@ -323,6 +323,48 @@ export const metricsSchemas: Record<string, JsonSchema> = {
 			rangeFrom: { type: "integer" },
 			rangeTo: { type: "integer" },
 			rangeDurationMs: { type: "integer" },
+			previous: {
+				type: ["object", "null"],
+				description:
+					"The same counters for the window of equal length that ends where the requested range starts. Null when that window starts before the event retention period.",
+				properties: {
+					requests24h: { type: "integer" },
+					uniqueIps24h: { type: "integer" },
+					blocked24h: { type: "integer" },
+					errors24h: { type: "integer" },
+					averageLatency24h: { type: "integer" },
+					challenges24h: { type: "integer" },
+					cacheLookups: { type: "integer", description: "Cache hits plus misses. Zero means the previous hit ratio has no meaning." },
+					cacheHitRatio: { type: "number" },
+					rangeFrom: { type: "integer" },
+					rangeTo: { type: "integer" },
+				},
+			},
+			trend: {
+				type: "object",
+				description: "A coarse series of the same counters across the requested range, used for the small trend line in each overview card.",
+				required: ["bucketMs", "points"],
+				properties: {
+					bucketMs: { type: "integer" },
+					points: {
+						type: "array",
+						items: {
+							type: "object",
+							required: ["bucket", "requests", "uniqueIps", "blocked", "errors", "averageLatency", "cacheHitRatio", "challenges"],
+							properties: {
+								bucket: { type: "integer" },
+								requests: { type: "integer" },
+								uniqueIps: { type: "integer" },
+								blocked: { type: "integer" },
+								errors: { type: "integer" },
+								averageLatency: { type: ["integer", "null"], description: "Null when the bucket has no requests." },
+								cacheHitRatio: { type: ["number", "null"], description: "0-1. Null when the bucket has no cache lookups." },
+								challenges: { type: "integer" },
+							},
+						},
+					},
+				},
+			},
 		},
 	},
 
@@ -360,7 +402,12 @@ export const metricsSchemas: Record<string, JsonSchema> = {
 		properties: {
 			title: { type: "string" },
 			subtitle: { type: "string" },
-			type: { type: "string", enum: ["line", "bar"] },
+			type: {
+				type: "string",
+				enum: ["line", "bar", "strip", "heatmap"],
+				description:
+					"`strip` is one row of coloured cells per dataset (origin availability). `heatmap` is hourly data that the dashboard folds into hour of day by weekday.",
+			},
 			timeSeries: { type: "boolean", description: "When true, each `data` entry has a `bucket` (unix ms) field in addition to the dataset keys." },
 			valueFormat: { type: "string", enum: ["number", "duration", "percentage", "bytes", "bitrate"] },
 			emptyMessage: { type: "string", description: "Shown by the dashboard when `data` is empty." },
@@ -384,7 +431,7 @@ export const metricsSchemas: Record<string, JsonSchema> = {
 		type: "object",
 		description:
 			"Response of GET /metrics. Fields common to every `section` are listed below; each section additionally attaches its own extra top-level " +
-			"fields (for example `cache`, `protection`, `rulesets`, `bots`, `protocols`, or `methods`) whose exact shape varies by section - see the " +
+			"fields (for example `cache`, `protection`, `rulesets`, `bots`, `protocols`, `methods`, `statuses`, `latencyBands`, or `availability`) whose exact shape varies by section - see the " +
 			"~620-line handler in src/routes/admin-routes.ts for the section actually requested. `primary` is omitted for the four system-resource " +
 			"sections (they only populate `secondary`).",
 		required: ["section", "rangeFrom", "rangeTo", "rangeDurationMs", "bucketMs", "bucketCount", "breakdown"],
@@ -404,6 +451,7 @@ export const metricsSchemas: Record<string, JsonSchema> = {
 					"sites",
 					"connectivity",
 					"health",
+					"hourly",
 					"system-cpu",
 					"system-memory",
 					"system-disk",

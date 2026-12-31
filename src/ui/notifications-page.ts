@@ -1,4 +1,5 @@
-import { APP_VERSION, dashboardSwitchNav, escapeHtml, page, tablerIcon } from "./layout.ts";
+import { dashboardPage } from "./dashboard-shell.ts";
+import { escapeHtml } from "./layout.ts";
 
 export interface NotificationEventTypeOption {
 	value: string;
@@ -90,7 +91,7 @@ function notificationCard(prefix: string, title: string, description: string, ev
       <label class="check-row"><input id="${prefix}Enabled" type="checkbox"><span><strong>Enable webhook notifications</strong><small id="${prefix}WebhookConfigured" class="muted">No webhook is configured.</small></span></label>
       <div id="${prefix}Settings" class="site-form-grid hidden">
         <label><span>Webhook type</span><select id="${prefix}Provider" class="select"><option value="generic">Generic JSON</option><option value="slack">Slack</option><option value="discord">Discord</option><option value="ntfy">ntfy</option></select><small class="muted">Formats alert payloads for the selected destination.</small></label>
-        <label><span>Webhook URL</span><input id="${prefix}WebhookUrl" class="input" type="url" autocomplete="off" placeholder="https://alerts.example/hooks/..."><small class="muted">Leave blank while editing to keep the encrypted destination.</small></label>
+        <label><span>Webhook URL</span><input id="${prefix}WebhookUrl" class="input" type="url" autocomplete="off" placeholder="https://alerts.example/hooks/burrowgate"><small class="muted">Leave blank while editing to keep the encrypted destination.</small></label>
         <label><span>Generic webhook signing secret</span><input id="${prefix}WebhookSecret" class="input" type="password" autocomplete="new-password" maxlength="4096" placeholder="Optional"><small class="muted">Adds an HMAC SHA-256 signature header. Leave blank to keep the current secret.</small></label>
         <label id="${prefix}ClearWebhookRow" class="check-row compact-check hidden"><input id="${prefix}ClearWebhook" type="checkbox"><span><strong>Remove stored webhook</strong><small class="muted">Notifications will be disabled when this is saved.</small></span></label>
       </div>
@@ -116,21 +117,18 @@ function notificationLogCard(prefix: string, title: string, eventTypes: Notifica
 }
 
 export function notificationsPage(): string {
-	return page(
-		"Notifications",
-		`<main class="shell dashboard-shell">
-<header class="row between responsive dashboard-header">
-  <div><div class="brand"><span class="mark"></span> BurrowGate<span class="version-tag">v${escapeHtml(APP_VERSION)}</span></div>${dashboardSwitchNav("notifications")}<p class="muted header-subtitle">Webhook alerts for origin health, internet connectivity, and auto-bans</p></div>
-  <div class="dashboard-controls"><div class="row dashboard-actions"><button id="refreshDashboard" class="button secondary icon-button" type="button" aria-label="Refresh" title="Refresh">${tablerIcon("refresh")}</button><button id="logout" class="button secondary icon-button" type="button" aria-label="Log out" title="Log out">${tablerIcon("logout")}</button></div></div>
-</header>
-<div class="grid notification-sections">
+	return dashboardPage({
+		active: "notifications",
+		title: "Notifications",
+		subtitle: `Webhook alerts for origin health, internet connectivity, and auto-bans`,
+		content: `<div class="grid notification-sections">
 ${notificationCard("siteNotif", "Site", "Alerts for a web proxy site: origin health, internet connectivity, and IP auto-bans.", SITE_EVENT_TYPES)}
 ${notificationCard("streamNotif", "Stream", "Alerts for a TCP/UDP stream: origin health, internet connectivity, and IP auto-bans.", STREAM_EVENT_TYPES)}
 </div>
 <div class="grid notification-sections">
 ${notificationLogCard("siteNotif", "Site", SITE_EVENT_TYPES)}
 ${notificationLogCard("streamNotif", "Stream", STREAM_EVENT_TYPES)}
-</div>
-<div id="toast" class="toast hidden" role="status"></div></main><script type="module" src="/_burrowgate/static/notifications-admin.js"></script><script src="/_burrowgate/static/update-check.js"></script>`,
-	);
+</div>`,
+		module: "notifications-admin.js",
+	});
 }

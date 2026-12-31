@@ -1,3 +1,6 @@
+import { formatDateTime } from "./ui/date-format.js";
+import { withBusyButton } from "./ui/busy.js";
+import { showToast } from "./ui/toast.js";
 const ADMIN_API = "/_burrowgate/api/admin/crowdsec";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const byId = (id) => document.getElementById(id);
@@ -16,24 +19,9 @@ async function api(path, options = {}) {
 	return data;
 }
 
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
-}
-
-/** Sets a test-result panel without dropping the classes that style and space it. */
-function setConnectionResult(element, message, state) {
-	element.textContent = message;
-	element.className = `notice muted connection-result${state === "error" ? " error-text" : ""}`;
-	element.classList.remove("hidden");
-}
-
 function formatTimestamp(value) {
 	if (!value) return "Never";
-	return new Date(value).toLocaleString();
+	return formatDateTime(value);
 }
 
 function formatRelative(value) {
@@ -43,6 +31,11 @@ function formatRelative(value) {
 	if (seconds < 3_600) return `${Math.round(seconds / 60)}m ago`;
 	if (seconds < 86_400) return `${Math.round(seconds / 3_600)}h ago`;
 	return `${Math.round(seconds / 86_400)}d ago`;
+}
+
+function formatWhen(value) {
+	if (!value) return "Never";
+	return `${escapeHtml(formatTimestamp(value))} <span class="muted">(${escapeHtml(formatRelative(value))})</span>`;
 }
 
 const SCOPE_LABELS = { ip: "IP address", range: "Range", country: "Country", as: "AS" };
@@ -56,7 +49,8 @@ function renderDecisions(status) {
 	const remediationEntries = Object.entries(decisions.byRemediation);
 	const rowCount = Math.max(scopeEntries.length, remediationEntries.length);
 	if (!decisions.total) {
-		byId("decisionBreakdown").innerHTML = '<tr><td colspan="4" class="empty-cell">Nothing loaded yet.</td></tr>';
+		byId("decisionBreakdown").innerHTML =
+			'<tr><td colspan="4" class="empty-cell"><strong>Nothing loaded yet</strong>Decisions appear here once the Local API connection is enabled and polled.</td></tr>';
 	} else {
 		const rows = [];
 		for (let index = 0; index < rowCount; index++) {
@@ -97,8 +91,8 @@ function renderStatus(status) {
 	const rows = [
 		["State", statusBadge(status)],
 		["Local API", status.lapiUrl ? escapeHtml(status.lapiUrl) : "Not configured"],
-		["Last poll", `${escapeHtml(formatTimestamp(status.lastPolledAt))} <span class="muted">(${escapeHtml(formatRelative(status.lastPolledAt))})</span>`],
-		["Last success", `${escapeHtml(formatTimestamp(status.lastSuccessAt))} <span class="muted">(${escapeHtml(formatRelative(status.lastSuccessAt))})</span>`],
+		["Last poll", formatWhen(status.lastPolledAt)],
+		["Last success", formatWhen(status.lastSuccessAt)],
 	];
 	if (status.consecutiveFailures > 0) {
 		rows.push(["Consecutive failures", `<span class="error-text">${status.consecutiveFailures}</span>`]);
@@ -196,24 +190,20 @@ async function save() {
 }
 
 async function testConnection() {
-	const result = byId("testResult");
-	const button = byId("testConnection");
 	// Sent only when typed. An empty field means "use the key already stored on the server".
 	const apiKey = byId("apiKey").value.trim();
-	button.disabled = true;
-	setConnectionResult(result, "Testing...", "pending");
-	try {
-		const outcome = await api("/test", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ lapiUrl: byId("lapiUrl").value.trim(), apiKey: apiKey || undefined, verifyTls: byId("verifyTls").checked }),
-		});
-		setConnectionResult(result, outcome.message, outcome.ok ? "ok" : "error");
-	} catch (error) {
-		setConnectionResult(result, error.message, "error");
-	} finally {
-		button.disabled = false;
-	}
+	await withBusyButton(byId("testConnection"), async () => {
+		try {
+			const outcome = await api("/test", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ lapiUrl: byId("lapiUrl").value.trim(), apiKey: apiKey || undefined, verifyTls: byId("verifyTls").checked }),
+			});
+			showToast(outcome.message, outcome.ok ? "ok" : "bad");
+		} catch (error) {
+			showToast(error.message, "bad");
+		}
+	});
 }
 
 async function refreshNow() {
@@ -237,7 +227,7 @@ async function runLookup() {
 		result.className = "muted";
 		return;
 	}
-	result.textContent = "Looking up...";
+	result.textContent = "Looking up";
 	result.className = "muted";
 	try {
 		const outcome = await api(`/lookup?ip=${encodeURIComponent(ip)}`);
@@ -257,23 +247,19 @@ async function runLookup() {
 }
 
 async function testAppSec() {
-	const result = byId("appsecTestResult");
-	const button = byId("appsecTest");
 	const apiKey = byId("apiKey").value.trim();
-	button.disabled = true;
-	setConnectionResult(result, "Testing...", "pending");
-	try {
-		const outcome = await api("/appsec/test", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ appsecUrl: byId("appsecUrl").value.trim(), apiKey: apiKey || undefined, verifyTls: byId("verifyTls").checked }),
-		});
-		setConnectionResult(result, outcome.message, outcome.ok ? "ok" : "error");
-	} catch (error) {
-		setConnectionResult(result, error.message, "error");
-	} finally {
-		button.disabled = false;
-	}
+	await withBusyButton(byId("appsecTest"), async () => {
+		try {
+			const outcome = await api("/appsec/test", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ appsecUrl: byId("appsecUrl").value.trim(), apiKey: apiKey || undefined, verifyTls: byId("verifyTls").checked }),
+			});
+			showToast(outcome.message, outcome.ok ? "ok" : "bad");
+		} catch (error) {
+			showToast(error.message, "bad");
+		}
+	});
 }
 
 byId("appsecTest").addEventListener("click", () => void testAppSec());

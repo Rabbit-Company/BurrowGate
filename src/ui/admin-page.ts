@@ -1,5 +1,9 @@
+import { dateRangeBar } from "./fragments/date-range.ts";
+import { help } from "./fragments/help.ts";
 import { allowedIpsCardMarkup, apiTokensCardMarkup, usersModalMarkup } from "./fragments/account-shared.ts";
-import { APP_VERSION, authErrorToast, dashboardSwitchNav, escapeHtml, page, tablerIcon } from "./layout.ts";
+import { dashboardPage } from "./dashboard-shell.ts";
+import { tablerIcon } from "./icons.ts";
+import { authErrorToast, escapeHtml, page } from "./layout.ts";
 
 export function loginPage(error = "", sso?: { enabled: boolean; enforceSso: boolean; buttonLabel: string }): string {
 	const passwordForm = `<form method="post" action="/_burrowgate/admin/login" class="grid"><label>Username<input class="input" name="username" autocomplete="username"></label><label>Password<input class="input" type="password" name="password" autocomplete="current-password"></label><button class="button" type="submit">Sign in</button></form>`;
@@ -18,7 +22,7 @@ export function loginPage(error = "", sso?: { enabled: boolean; enforceSso: bool
 
 export function twoFactorEnrollPage(uri: string, secret: string, qrSvgMarkup: string, error = ""): string {
 	const webauthnSection = `<div id="webauthnStatus" class="muted" hidden></div><button class="button" type="button" id="webauthnRegisterButton">Register a security key</button><div class="auth-divider"><span>or use an authenticator app</span></div>`;
-	const totpSection = `<p class="muted">Scan this code with an authenticator app (Ente Auth, Aegis, Google Authenticator, ...), or enter the secret manually.</p><div class="totp-qr">${qrSvgMarkup}</div><p class="muted totp-secret">Secret: <code>${escapeHtml(secret)}</code></p><form method="post" action="/_burrowgate/admin/login/enroll" class="grid"><label>6-digit code<input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" autofocus></label><button class="button" type="submit">Verify and continue</button></form><p class="muted totp-url"><a href="${escapeHtml(uri)}">Open in authenticator app</a></p>`;
+	const totpSection = `<p class="muted">Scan this code with an authenticator app such as Ente Auth, Aegis or Google Authenticator, or enter the secret manually.</p><div class="totp-qr">${qrSvgMarkup}</div><p class="muted totp-secret">Secret: <code>${escapeHtml(secret)}</code></p><form method="post" action="/_burrowgate/admin/login/enroll" class="grid"><label>6-digit code<input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" autofocus></label><button class="button" type="submit">Verify and continue</button></form><p class="muted totp-url"><a href="${escapeHtml(uri)}">Open in authenticator app</a></p>`;
 	const recoveryCodesSection = `<div id="webauthnRecoveryCodes" hidden><h2>Save your recovery codes</h2><p class="muted">Each code can be used once if you lose access to your second factor. Store them somewhere safe. They will not be shown again.</p><ul class="totp-recovery-codes" id="webauthnRecoveryCodesList"></ul><div class="recovery-continue"><a class="button" href="/_burrowgate/admin">Continue to dashboard</a></div></div>`;
 	const script = `<script type="module">
 import { isWebauthnSupported, registerCredential } from "/_burrowgate/static/webauthn-client.js";
@@ -28,7 +32,7 @@ if (!isWebauthnSupported()) button.disabled = true;
 button?.addEventListener("click", async () => {
 	button.disabled = true;
 	status.hidden = false;
-	status.textContent = "Waiting for your security key...";
+	status.textContent = "Waiting for your security key";
 	try {
 		const optionsResponse = await fetch("/_burrowgate/admin/login/webauthn/register/options", { method: "POST" });
 		if (!optionsResponse.ok) throw new Error("Could not start registration");
@@ -79,7 +83,7 @@ if (!isWebauthnSupported()) button.disabled = true;
 button?.addEventListener("click", async () => {
 	button.disabled = true;
 	status.hidden = false;
-	status.textContent = "Waiting for your security key...";
+	status.textContent = "Waiting for your security key";
 	try {
 		const optionsResponse = await fetch("/_burrowgate/admin/login/webauthn/authenticate/options", { method: "POST" });
 		if (!optionsResponse.ok) throw new Error("Could not start verification");
@@ -119,49 +123,52 @@ function sortButton(label: string, key: string): string {
 }
 
 function pagination(id: string): string {
-	return `<div class="pagination"><span id="${id}Summary" class="muted">-</span><div class="row"><button id="${id}Previous" class="button secondary compact" type="button">Previous</button><span id="${id}Page" class="page-number">Page 1</span><button id="${id}Next" class="button secondary compact" type="button">Next</button></div></div>`;
+	return `<div class="pagination"><span id="${id}Summary" class="muted">No records</span><div class="row"><button id="${id}Previous" class="button secondary compact" type="button">Previous</button><span id="${id}Page" class="page-number">Page 1</span><button id="${id}Next" class="button secondary compact" type="button">Next</button></div></div>`;
 }
 
 export function adminPage(): string {
-	return page(
-		"Dashboard",
-		`<main class="shell dashboard-shell">
-<header class="row between responsive dashboard-header">
-  <div><div class="brand"><span class="mark"></span> BurrowGate<span class="version-tag">v${escapeHtml(APP_VERSION)}</span></div>${dashboardSwitchNav("web-proxy")}<p id="siteDescription" class="muted header-subtitle">Reverse proxy control plane</p></div>
-  <div class="dashboard-controls">
-    <label class="site-picker"><span>Protected site</span><select id="siteSelector" class="select"><option>Loading sites...</option></select></label>
-    <label class="site-picker"><span>Date format</span><select id="dateTimeFormat" class="select"><option value="iso-24" selected>YYYY-MM-DD HH:mm:ss</option><option value="dmy-24">DD/MM/YYYY HH:mm:ss</option><option value="mdy-12">MM/DD/YYYY hh:mm:ss AM/PM</option><option value="browser">Browser default</option></select></label>
-    <div class="row dashboard-actions"><span id="lastUpdated" class="refresh-status">Loaded on demand</span><button id="openUsers" class="button secondary icon-button hidden" type="button" aria-label="Users" title="Users">${tablerIcon("users")}</button><button id="openSso" class="button secondary icon-button hidden" type="button" aria-label="Single sign-on" title="Single sign-on">${tablerIcon("key")}</button><button id="openAudit" class="button secondary icon-button hidden" type="button" aria-label="Audit log" title="Audit log">${tablerIcon("history")}</button><button id="openAccount" class="button secondary icon-button" type="button" aria-label="Account" title="Account">${tablerIcon("user")}</button><button id="refreshDashboard" class="button secondary icon-button" type="button" aria-label="Refresh dashboard" title="Refresh dashboard">${tablerIcon("refresh")}</button><button id="logout" class="button secondary icon-button" type="button" aria-label="Log out" title="Log out">${tablerIcon("logout")}</button></div>
-  </div>
-</header>
-
+	return dashboardPage({
+		active: "web-proxy",
+		title: "Dashboard",
+		subtitle: `Reverse proxy control plane`,
+		subtitleId: "siteDescription",
+		controls: `<label class="site-picker"><span>Protected site</span><select id="siteSelector" class="select"><option>Loading sites</option></select></label><label class="site-picker"><span>Date format</span><select id="dateTimeFormat" class="select"><option value="iso-24" selected>YYYY-MM-DD HH:mm:ss</option><option value="dmy-24">DD/MM/YYYY HH:mm:ss</option><option value="mdy-12">MM/DD/YYYY hh:mm:ss AM/PM</option><option value="browser">Browser default</option></select></label>`,
+		status: true,
+		accountTools: true,
+		content: `
 <section id="originHealthBanner" class="card origin-health-banner hidden" role="status">
   <div><span id="originHealthBannerBadge" class="badge">Unknown</span><strong id="originHealthBannerTitle">Origin health</strong><p id="originHealthBannerMessage" class="muted"></p></div>
   <button id="checkOriginNow" class="button secondary compact" type="button">Check now</button>
 </section>
 
-<section class="card date-range-card">
-  <div class="date-range-layout">
-    <div class="date-range-copy"><h2>Date range</h2><p class="muted">All charts, statistics, geographic data, traffic, and session results use this interval. Drag across a time-series graph to select a narrower range.</p></div>
-    <label><span>From</span><input id="dateFrom" class="input" type="datetime-local" step="60"></label>
-    <label><span>To</span><input id="dateTo" class="input" type="datetime-local" step="60"></label>
-    <div class="row date-range-actions"><button id="applyDateRange" class="button" type="button">Apply</button><button id="resetDateRange" class="button secondary" type="button">Last 24 hours</button></div>
-  </div>
-</section>
+${dateRangeBar("Applies to every chart, statistic and table on this page. Drag across a graph to narrow it.")}
+
+<nav class="tabs" aria-label="Dashboard sections">
+  <button class="tab active" data-tab="traffic" type="button">Traffic</button>
+  <button class="tab" data-tab="bandwidth" type="button">Bandwidth</button>
+	<button class="tab" data-tab="cache" type="button">Cache</button>
+	<button class="tab" data-tab="protection" type="button">Protection</button>
+  <button class="tab" data-tab="sessions" type="button">Sessions</button>
+  <button class="tab" data-tab="rules" type="button">Network rules</button>
+  <button class="tab" data-tab="routes" type="button">Routes</button>
+  <button class="tab" data-tab="access" type="button">Access List</button>
+  <button class="tab" data-tab="sites" type="button">Sites</button>
+</nav>
 
 <section class="grid stats">
-  <article class="card pad stat"><span id="requestsStatLabel" class="muted">Requests (24h)</span><strong id="requests24h">-</strong></article>
-  <article class="card pad stat"><span id="uniqueIpsStatLabel" class="muted">Unique IPs (24h)</span><strong id="uniqueIps24h">-</strong></article>
-  <article class="card pad stat"><span id="blockedStatLabel" class="muted">Blocked (24h)</span><strong id="blocked24h">-</strong></article>
-  <article class="card pad stat"><span id="errorsStatLabel" class="muted">5xx errors (24h)</span><strong id="errors24h">-</strong><small id="errorRate24h" class="muted">-</small></article>
-  <article class="card pad stat"><span id="latencyStatLabel" class="muted">Average latency (24h)</span><strong id="averageLatency24h">-</strong></article>
-  <article class="card pad stat"><span id="challengesStatLabel" class="muted">Challenges (24h)</span><strong id="challenges24h">-</strong></article>
-  <article class="card pad stat"><span class="muted">Active sessions</span><strong id="activeSessions">-</strong></article>
-	<article class="card pad stat"><span id="cacheHitRatioStatLabel" class="muted">Cache hit ratio (24h)</span><strong id="cacheHitRatioStat">-</strong></article>
+  <article class="card pad stat"><span id="requestsStatLabel" class="muted">Requests (24h)</span>${help("Every request handled in the selected range, including blocked and challenged ones. The percentage compares it with the previous period.")}<strong id="requests24h">-</strong><span id="requestsDelta" class="stat-delta" hidden></span><span id="requestsTrend" class="stat-trend" aria-hidden="true"></span></article>
+  <article class="card pad stat"><span id="uniqueIpsStatLabel" class="muted">Unique IPs (24h)</span>${help("Distinct client addresses seen in the selected range. The percentage compares it with the previous period.")}<strong id="uniqueIps24h">-</strong><span id="uniqueIpsDelta" class="stat-delta" hidden></span><span id="uniqueIpsTrend" class="stat-trend" aria-hidden="true"></span></article>
+  <article class="card pad stat"><span id="blockedStatLabel" class="muted">Blocked (24h)</span>${help("Requests refused by a network rule, route policy, bot rule, managed protection or a rate or request limit. The percentage compares it with the previous period.")}<strong id="blocked24h">-</strong><span id="blockedDelta" class="stat-delta" hidden></span><span id="blockedTrend" class="stat-trend" aria-hidden="true"></span></article>
+  <article class="card pad stat"><span id="errorsStatLabel" class="muted">5xx errors (24h)</span>${help("Responses with a status of 500 or higher. The rate is their share of all requests. The percentage compares it with the previous period.")}<strong id="errors24h">-</strong><span id="errorsDelta" class="stat-delta" hidden></span><small id="errorRate24h" class="muted">-</small><span id="errorsTrend" class="stat-trend" aria-hidden="true"></span></article>
+  <article class="card pad stat"><span id="latencyStatLabel" class="muted">Average latency (24h)</span>${help("Mean time spent answering a request, including the wait for the origin. The percentage compares it with the previous period.")}<strong id="averageLatency24h">-</strong><span id="latencyDelta" class="stat-delta" hidden></span><span id="latencyTrend" class="stat-trend" aria-hidden="true"></span></article>
+  <article class="card pad stat"><span id="challengesStatLabel" class="muted">Challenges (24h)</span>${help("Challenge and sign-in flows started for visitors in the selected range. The percentage compares it with the previous period.")}<strong id="challenges24h">-</strong><span id="challengesDelta" class="stat-delta" hidden></span><span id="challengesTrend" class="stat-trend" aria-hidden="true"></span></article>
+  <article class="card pad stat"><span class="muted">Active sessions</span>${help("Visitor sessions that are valid right now. This number is live and ignores the date range.")}<strong id="activeSessions">-</strong></article>
+	<article class="card pad stat"><span id="cacheHitRatioStatLabel" class="muted">Cache hit ratio (24h)</span>${help("Cache hits divided by hits plus misses. Requests that bypass the cache are left out. The points figure compares it with the previous period.")}<strong id="cacheHitRatioStat">-</strong><span id="cacheHitRatioDelta" class="stat-delta" hidden></span><span id="cacheHitRatioTrend" class="stat-trend" aria-hidden="true"></span></article>
 </section>
 
+<div id="analytics" class="analytics">
 <section class="grid charts-grid">
-  <article class="card chart-card"><div class="pad row between responsive"><div><h2 id="primaryChartTitle">Traffic volume</h2><p id="primaryChartSubtitle" class="muted">Requests, blocked requests, and origin errors</p></div><select id="chartView" class="select select-small"><option value="traffic:primary">Traffic volume</option><option value="traffic:secondary">Origin latency</option><option value="traffic:methods">Requests by method</option><option value="bots:primary">Bot requests over time</option><option value="bots:secondary">Requests by bot</option><option value="bandwidth:primary">Client-side bandwidth</option><option value="bandwidth:primary:bitrate">Client-side bandwidth (bitrate)</option><option value="bandwidth:secondary">Upstream bandwidth</option><option value="bandwidth:secondary:bitrate">Upstream bandwidth (bitrate)</option><option value="cache:primary">Cache outcomes</option><option value="cache:secondary">Cache hit ratio</option><option value="protection:primary">Request protection outcomes</option><option value="protection:secondary">Top matched rules</option><option value="sessions:primary">Session lifecycle</option><option value="sessions:secondary">Active sessions</option><option value="rules:primary">Network rules created</option><option value="rules:secondary">Current rule state</option><option value="routes:primary">Route outcomes</option><option value="routes:secondary">Route policy configuration</option><option value="access:primary">Access authentication</option><option value="access:secondary">Assigned users</option><option value="sites:primary">Traffic by site</option><option value="sites:secondary">Origin latency by site</option><option value="health:primary">Origin health-check latency</option><option value="health:secondary">Timed-out health checks</option></select></div><div class="chart-layout"><div class="chart-wrap"><div class="chart-canvas-container"><canvas id="trafficChart"></canvas></div><div id="trafficEmpty" class="empty-state hidden">No data in this range.</div></div><aside id="primarySummary" class="chart-sidebar"></aside></div></article>
+  <article class="card chart-card"><div class="chart-heading"><div class="chart-heading-text"><h2 id="primaryChartTitle">Traffic volume</h2><p id="primaryChartSubtitle" class="muted">Requests, blocked requests, and origin errors</p></div><div class="chart-heading-controls"><select id="chartView" class="select select-small"><option value="traffic:primary">Traffic volume</option><option value="traffic:statuses">Responses by status class</option><option value="traffic:secondary">Origin latency</option><option value="traffic:latencyBands">Latency distribution</option><option value="traffic:methods">Requests by method</option><option value="hourly:primary">Requests by hour and weekday</option><option value="hourly:secondary">Blocked by hour and weekday</option><option value="bots:primary">Bot requests over time</option><option value="bots:secondary">Requests by bot</option><option value="bandwidth:primary">Client-side bandwidth</option><option value="bandwidth:primary:bitrate">Client-side bandwidth (bitrate)</option><option value="bandwidth:secondary">Upstream bandwidth</option><option value="bandwidth:secondary:bitrate">Upstream bandwidth (bitrate)</option><option value="cache:primary">Cache outcomes</option><option value="cache:secondary">Cache hit ratio</option><option value="protection:primary">Request protection outcomes</option><option value="protection:secondary">Top matched rules</option><option value="sessions:primary">Session lifecycle</option><option value="sessions:secondary">Active sessions</option><option value="rules:primary">Network rules created</option><option value="rules:secondary">Current rule state</option><option value="routes:primary">Route outcomes</option><option value="routes:secondary">Route policy configuration</option><option value="access:primary">Access authentication</option><option value="access:secondary">Assigned users</option><option value="sites:primary">Traffic by site</option><option value="sites:secondary">Origin latency by site</option><option value="health:primary">Origin health-check latency</option><option value="health:secondary">Timed-out health checks</option><option value="health:availability">Origin availability</option></select><div id="trafficChartTools" class="chart-tools"></div></div></div><div class="chart-layout"><div id="trafficChart" class="chart-body is-waiting"></div><aside id="primarySummary" class="chart-sidebar hidden"></aside></div></article>
 </section>
 
 <section class="card geo-card">
@@ -178,7 +185,7 @@ export function adminPage(): string {
         <button id="geoZoomReset" class="button secondary icon-button" type="button" aria-label="Reset zoom" title="Reset zoom" disabled>${tablerIcon("refresh")}</button>
       </div>
       <div id="geoTooltip" class="geo-tooltip hidden" role="status"></div>
-      <div id="geoMapStatus" class="geo-map-status muted">Loading GeoIP data...</div>
+      <div id="geoMapStatus" class="geo-map-status muted">Loading GeoIP data</div>
     </div>
     <aside class="geo-sidebar">
       <div class="row between"><span class="muted">Top countries</span><strong id="geoTotal">0</strong></div>
@@ -207,17 +214,7 @@ export function adminPage(): string {
   <div id="refererList" class="geo-country-list"><p class="muted">No external referrers in this range.</p></div>
 </section>
 
-<nav class="tabs" aria-label="Dashboard sections">
-  <button class="tab active" data-tab="traffic" type="button">Traffic</button>
-  <button class="tab" data-tab="bandwidth" type="button">Bandwidth</button>
-	<button class="tab" data-tab="cache" type="button">Cache</button>
-	<button class="tab" data-tab="protection" type="button">Protection</button>
-  <button class="tab" data-tab="sessions" type="button">Sessions</button>
-  <button class="tab" data-tab="rules" type="button">Network rules</button>
-  <button class="tab" data-tab="routes" type="button">Routes</button>
-  <button class="tab" data-tab="access" type="button">Access List</button>
-  <button class="tab" data-tab="sites" type="button">Sites</button>
-</nav>
+</div>
 
 <section id="panel-traffic" class="tab-panel">
   <article class="card">
@@ -234,7 +231,7 @@ export function adminPage(): string {
       <label><span>ASN</span><input id="eventAsn" class="input" type="number" min="1" step="1" placeholder="e.g. 15169"></label>
       <label><span>Rows</span><select id="eventPageSize" class="select page-size"><option>25</option><option selected>50</option><option>100</option><option>200</option></select></label>
     </div>
-		<div class="table-wrap"><table class="table"><thead><tr><th>${sortButton("Time", "created_at")}</th><th>${sortButton("IP", "ip")}</th><th data-column="traffic:site">Website</th><th data-column="traffic:country">${sortButton("Country", "country_code")}</th><th data-column="traffic:asn">${sortButton("ASN", "asn")}</th><th data-column="traffic:bot">Bot</th><th data-column="traffic:privacy">Network type</th><th data-column="traffic:method">${sortButton("Method", "method")}</th><th data-column="traffic:path">${sortButton("Path", "path")}</th><th data-column="traffic:referer">Referrer</th><th id="eventOriginColumnHeader" data-column="traffic:origin" class="hidden">Origin</th><th data-column="traffic:status">${sortButton("Status", "status")}</th><th data-column="traffic:decision">${sortButton("Decision", "decision")}</th><th data-column="traffic:cache">${sortButton("Cache", "cache_status")}</th><th data-column="traffic:protection">${sortButton("Protection", "protection_status")}</th><th data-column="traffic:latency">${sortButton("Latency", "latency_ms")}</th></tr></thead><tbody id="events"><tr><td colspan="13" class="empty-cell">Loading...</td></tr></tbody></table></div>
+		<div class="table-wrap"><table class="table"><thead><tr><th>${sortButton("Time", "created_at")}</th><th>${sortButton("IP", "ip")}</th><th data-column="traffic:site">Website</th><th data-column="traffic:country">${sortButton("Country", "country_code")}</th><th data-column="traffic:asn">${sortButton("ASN", "asn")}</th><th data-column="traffic:bot">Bot${help("A known crawler matched by its User-Agent. A verified bot also came from that crawler's published addresses.")}</th><th data-column="traffic:privacy">Network type</th><th data-column="traffic:method">${sortButton("Method", "method")}</th><th data-column="traffic:path">${sortButton("Path", "path")}</th><th data-column="traffic:referer">Referrer</th><th id="eventOriginColumnHeader" data-column="traffic:origin" class="hidden">Origin</th><th data-column="traffic:status">${sortButton("Status", "status")}</th><th data-column="traffic:decision">${sortButton("Decision", "decision")}${help("What BurrowGate did with the request, for example allowed, challenged or blocked.")}</th><th data-column="traffic:cache">${sortButton("Cache", "cache_status")}${help("Hit was answered from the cache, miss was fetched from the origin and bypass skipped the cache.")}</th><th data-column="traffic:protection">${sortButton("Protection", "protection_status")}${help("Result of managed protection. Monitored means a rule matched and the request was still let through.")}</th><th data-column="traffic:latency">${sortButton("Latency", "latency_ms")}</th></tr></thead><tbody id="events"><tr><td colspan="13" class="empty-cell">Loading</td></tr></tbody></table></div>
     ${pagination("events")}
   </article>
 </section>
@@ -263,9 +260,9 @@ export function adminPage(): string {
 <section id="panel-cache" class="tab-panel hidden">
 	<section class="grid stats cache-history-stats">
 		<article class="card pad stat"><span class="muted">Historical hit ratio</span><strong id="cacheHistoryHitRatio">0.00%</strong></article>
-		<article class="card pad stat"><span class="muted">Hits / misses</span><strong id="cacheHistoryLookups">0 / 0</strong></article>
-		<article class="card pad stat"><span class="muted">Bypasses</span><strong id="cacheHistoryBypasses">0</strong></article>
-		<article class="card pad stat"><span class="muted">Origin requests avoided</span><strong id="cacheHistoryAvoided">0</strong></article>
+		<article class="card pad stat"><span class="muted">Hits / misses</span>${help("A hit is answered from the cache. A miss is fetched from the origin.")}<strong id="cacheHistoryLookups">0 / 0</strong></article>
+		<article class="card pad stat"><span class="muted">Bypasses</span>${help("Requests that skipped the cache because the cache settings or the request itself ruled it out.")}<strong id="cacheHistoryBypasses">0</strong></article>
+		<article class="card pad stat"><span class="muted">Origin requests avoided</span>${help("Requests answered from the cache without contacting an origin.")}<strong id="cacheHistoryAvoided">0</strong></article>
 	</section>
 	<article class="card">
 		<div class="pad section-heading"><div><h2>Runtime cache</h2><p class="muted">Current in-memory state and process-lifetime counters. These reset when BurrowGate restarts. Cached objects are never persisted to disk.</p></div><button id="refreshCache" class="button secondary" type="button">Refresh</button></div>
@@ -294,14 +291,14 @@ export function adminPage(): string {
 
 <section id="panel-protection" class="tab-panel hidden">
 	<section class="grid stats protection-history-stats">
-		<article class="card pad stat"><span class="muted">Requests inspected</span><strong id="protectionInspected">0</strong></article>
-		<article class="card pad stat"><span class="muted">Would block</span><strong id="protectionMonitored">0</strong></article>
-		<article class="card pad stat"><span class="muted">Blocked</span><strong id="protectionBlocked">0</strong></article>
+		<article class="card pad stat"><span class="muted">Requests inspected</span>${help("Requests checked by managed protection in the selected range.")}<strong id="protectionInspected">0</strong></article>
+		<article class="card pad stat"><span class="muted">Would block</span>${help("Requests that matched a rule in monitor mode. They were let through and only recorded.")}<strong id="protectionMonitored">0</strong></article>
+		<article class="card pad stat"><span class="muted">Blocked</span>${help("Requests stopped because they matched a rule in block mode.")}<strong id="protectionBlocked">0</strong></article>
 		<article class="card pad stat"><span class="muted">Matched rules</span><strong id="protectionRuleCount">0</strong></article>
 	</section>
 	<article class="card">
 		<div class="pad section-heading"><div><h2>Managed ruleset</h2><p class="muted">Monitor mode records requests that would be blocked without changing the response sent by the origin.</p></div><button id="configureProtection" class="button secondary" type="button">Configure site protection</button></div>
-		<div id="protectionRulesetSummary" class="pad pad-topless"><p class="muted">Loading managed ruleset information...</p></div>
+		<div id="protectionRulesetSummary" class="pad pad-topless"><p class="muted">Loading managed ruleset information</p></div>
 	</article>
 	<article class="card">
 		<div class="pad section-heading"><div><h2>Top matched rules</h2><p class="muted">Only rule metadata is stored. Request bodies and matched values are not retained.</p></div></div>
@@ -389,8 +386,8 @@ export function adminPage(): string {
             <div class="section-heading error-response-heading"><div><h3>General settings</h3><p class="muted">Match requests by path and method, then choose the access mode for this route.</p></div></div>
             <div class="site-form-grid">
               <label><span>Name</span><input id="routePolicyName" class="input" maxlength="255" placeholder="JSON API" required><small class="muted">A descriptive label shown in the admin dashboard.</small></label>
-              <label><span>Path pattern</span><input id="routePolicyPath" class="input" maxlength="2048" value="/api/**" placeholder="/api/**" required><small class="muted"><code>*</code> matches one path segment; <code>**</code> matches across segments.</small></label>
-              <label><span>HTTP methods</span><input id="routePolicyMethods" class="input" placeholder="GET, POST - blank means all"><small class="muted">Comma-separated. WebSocket upgrades use GET.</small></label>
+              <label><span>Path pattern</span><input id="routePolicyPath" class="input" maxlength="2048" value="/api/**" placeholder="/api/**" required><small class="muted"><code>*</code> matches one path segment and <code>**</code> matches across segments.</small></label>
+              <label><span>HTTP methods</span><input id="routePolicyMethods" class="input" placeholder="GET, POST (blank means all)"><small class="muted">Comma-separated. WebSocket upgrades use GET.</small></label>
               <label><span>Priority</span><input id="routePolicyPriority" class="input" type="number" min="-100000" max="100000" value="0"><small class="muted">Higher-priority matching policies are evaluated first.</small></label>
               <label><span>Access mode</span><select id="routePolicyAccessMode" class="select"><option value="inherit">Inherit site default</option><option value="challenge">Require challenge</option><option value="bypass">Bypass browser verification</option><option value="block">Block route</option></select><small class="muted">Choose how BurrowGate handles requests matching this path.</small></label>
             </div>
@@ -480,12 +477,12 @@ export function adminPage(): string {
             <div class="section-heading error-response-heading"><div><h3>HTTP headers and request limits</h3><p class="muted">Add route-specific header rules and override the site's request limits. Route header rules take precedence over matching site rules.</p></div></div>
             <div class="site-form-grid">
               <label><span>Maximum body (bytes)</span><input id="routeHttpMaxBodyBytes" class="input" type="number" min="0" max="1099511627776" step="1" placeholder="Inherit site"><small class="muted">Blank inherits the site. Use 0 for unlimited.</small></label>
-              <label><span>Maximum request target (bytes)</span><input id="routeHttpMaxRequestTargetBytes" class="input" type="number" min="0" max="1048576" step="1" placeholder="Inherit site"><small class="muted">Limits the path and query string. Blank inherits; 0 is unlimited.</small></label>
-              <label><span>Maximum request headers (bytes)</span><input id="routeHttpMaxHeaderBytes" class="input" type="number" min="0" max="1048576" step="1" placeholder="Inherit site"><small class="muted">Limits the combined parsed request headers. Blank inherits; 0 is unlimited.</small></label>
-              <label><span>Maximum header count</span><input id="routeHttpMaxHeaderCount" class="input" type="number" min="0" max="10000" step="1" placeholder="Inherit site"><small class="muted">Blank inherits; 0 is unlimited.</small></label>
-              <label><span>Maximum input fields</span><input id="routeHttpMaxInputFields" class="input" type="number" min="0" max="1000000" step="1" placeholder="Inherit site"><small class="muted">Query-string and URL-encoded form fields, each counted separately. Blank inherits; 0 is unlimited.</small></label>
-              <label><span>Maximum multipart parts</span><input id="routeHttpMaxMultipartParts" class="input" type="number" min="0" max="1000000" step="1" placeholder="Inherit site"><small class="muted">Blank inherits; 0 is unlimited.</small></label>
-              <label><span>Maximum input nesting depth</span><input id="routeHttpMaxInputNestingDepth" class="input" type="number" min="0" max="1024" step="1" placeholder="Inherit site"><small class="muted">Brackets in a field name such as <code>a[b][c]</code>. Blank inherits; 0 is unlimited.</small></label>
+              <label><span>Maximum request target (bytes)</span><input id="routeHttpMaxRequestTargetBytes" class="input" type="number" min="0" max="1048576" step="1" placeholder="Inherit site"><small class="muted">Limits the path and query string. Blank inherits and 0 is unlimited.</small></label>
+              <label><span>Maximum request headers (bytes)</span><input id="routeHttpMaxHeaderBytes" class="input" type="number" min="0" max="1048576" step="1" placeholder="Inherit site"><small class="muted">Limits the combined parsed request headers. Blank inherits and 0 is unlimited.</small></label>
+              <label><span>Maximum header count</span><input id="routeHttpMaxHeaderCount" class="input" type="number" min="0" max="10000" step="1" placeholder="Inherit site"><small class="muted">Blank inherits and 0 is unlimited.</small></label>
+              <label><span>Maximum input fields</span><input id="routeHttpMaxInputFields" class="input" type="number" min="0" max="1000000" step="1" placeholder="Inherit site"><small class="muted">Query-string and URL-encoded form fields, each counted separately. Blank inherits and 0 is unlimited.</small></label>
+              <label><span>Maximum multipart parts</span><input id="routeHttpMaxMultipartParts" class="input" type="number" min="0" max="1000000" step="1" placeholder="Inherit site"><small class="muted">Blank inherits and 0 is unlimited.</small></label>
+              <label><span>Maximum input nesting depth</span><input id="routeHttpMaxInputNestingDepth" class="input" type="number" min="0" max="1024" step="1" placeholder="Inherit site"><small class="muted">Brackets in a field name such as <code>a[b][c]</code>. Blank inherits and 0 is unlimited.</small></label>
               <label class="site-origin-field"><span>Blocked multipart fields</span><textarea id="routeHttpBlockedMultipartFields" class="input code-input compact-code-input" rows="2" spellcheck="false" placeholder="Inherit site"></textarea><small class="muted">One field name per line. Blank inherits the site list.</small></label>
             </div>
             <div class="site-form-grid">
@@ -542,7 +539,7 @@ export function adminPage(): string {
               <label class="token-setting hidden"><span>Refill tokens</span><input id="routeRateRefillRate" class="input" type="number" min="1" max="1000000" value="10"><small class="muted">Number of tokens restored during each refill.</small></label>
               <label class="token-setting hidden"><span>Refill interval (milliseconds)</span><input id="routeRateRefillInterval" class="input" type="number" min="10" max="86400000" value="1000"><small class="muted">How often the configured tokens are restored.</small></label>
               <label><span>Client identity</span><select id="routeRateKeyMode" class="select"><option value="ip">IP address</option><option value="session-or-ip">Verified session, otherwise IP</option><option value="header-or-ip">Header value, otherwise IP</option></select><small class="muted">Determines which requests share the same rate-limit counter.</small></label>
-              <label id="routeRateHeaderField" class="hidden"><span>Identity header</span><input id="routeRateKeyHeader" class="input" placeholder="x-api-key"><small class="muted">The value is hashed before it becomes an in-memory key. Use only a stable credential that your application validates; clients can rotate arbitrary header values.</small></label>
+              <label id="routeRateHeaderField" class="hidden"><span>Identity header</span><input id="routeRateKeyHeader" class="input" placeholder="x-api-key"><small class="muted">The value is hashed before it becomes an in-memory key. Use only a stable credential that your application validates, because clients can rotate arbitrary header values.</small></label>
               <label><span>Counter scope</span><select id="routeRateScope" class="select"><option value="policy">Shared across this policy</option><option value="path">Separate per exact path</option><option value="method-path">Separate per method and path</option></select><small class="muted">Controls whether matching paths and methods share capacity.</small></label>
             </div>
           </section>
@@ -591,7 +588,7 @@ export function adminPage(): string {
       <div id="accessUserList" class="route-policy-list"><div class="empty-state-inline">Open the tab to load users.</div></div>
     </article>
       <article class="card">
-        <div class="pad"><h2>Create user</h2><form id="accessUserForm" class="site-form"><div class="site-form-grid"><label><span>Username</span><input id="accessUsername" class="input" autocomplete="off" maxlength="255" placeholder="ziga" required><small class="muted">Usernames are lowercase and global across all sites.</small></label><label><span>Password</span><input id="accessPassword" class="input" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required><small class="muted">Passwords are stored as secure hashes.</small></label></div><label class="check-row"><input id="accessUserEnabled" type="checkbox" checked><span><strong>User enabled</strong><small class="muted">Disabled shared users cannot sign in to any assigned site.</small></span></label><button class="button" type="submit">Create and assign</button></form></div>
+        <div class="pad"><h2>Create user</h2><form id="accessUserForm" class="site-form"><div class="site-form-grid"><label><span>Username</span><input id="accessUsername" class="input" autocomplete="off" maxlength="255" placeholder="alice" required><small class="muted">Usernames are lowercase and global across all sites.</small></label><label><span>Password</span><input id="accessPassword" class="input" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required><small class="muted">Passwords are stored as secure hashes.</small></label></div><label class="check-row"><input id="accessUserEnabled" type="checkbox" checked><span><strong>User enabled</strong><small class="muted">Disabled shared users cannot sign in to any assigned site.</small></span></label><button class="button" type="submit">Create and assign</button></form></div>
       </article>
       <article class="card">
         <div class="pad"><h2>Add users from another site</h2><p class="muted">Users are linked to this site. Password changes continue to apply everywhere they are assigned.</p><div class="site-form"><label><span>Source site</span><select id="accessImportSite" class="select"><option value="">Select a site</option></select></label><label><span>Users</span><select id="accessImportUsers" class="select access-user-select" multiple size="6"></select></label><button id="importAccessUsers" class="button" type="button">Add selected users</button></div></div>
@@ -604,7 +601,7 @@ export function adminPage(): string {
   <div class="sites-layout">
     <article class="card sites-list-card">
       <div class="pad section-heading"><div><h2>Protected sites</h2><p class="muted">Select a site to inspect its traffic, sessions, and rules.</p></div><button id="newSite" class="button" type="button">Create</button></div>
-      <div id="sitesList" class="sites-list"><div class="empty-state-inline"><span class="spinner"></span> Loading sites...</div></div>
+      <div id="sitesList" class="sites-list"><div class="empty-state-inline"><span class="spinner"></span> Loading sites</div></div>
     </article>
     <article class="card site-editor-card">
       <div class="pad">
@@ -631,12 +628,12 @@ export function adminPage(): string {
             <div class="site-form-grid">
               <label><span>Site name</span><input id="siteName" class="input" name="name" maxlength="255" placeholder="Main website" required><small class="muted">A friendly name used throughout the admin dashboard.</small></label>
               <label><span>Public host</span><input id="sitePublicHost" class="input" name="publicHost" maxlength="255" placeholder="example.com or localhost" required><small class="muted">Hostname and optional port, without a scheme or path.</small></label>
-              <label><span>Origin type</span><select id="siteOriginType" class="select"><option value="proxy">Reverse proxy (HTTP/HTTPS)</option><option value="static">Static files (served from disk)</option></select><small class="muted">Static files are served directly by BurrowGate from a folder - no backend process required.</small></label>
+              <label><span>Origin type</span><select id="siteOriginType" class="select"><option value="proxy">Reverse proxy (HTTP/HTTPS)</option><option value="static">Static files (served from disk)</option></select><small class="muted">Static files are served directly by BurrowGate from a folder, with no backend process required.</small></label>
               <label class="site-origin-field" id="siteOriginUrlGroup"><span>Origin URL</span><input id="siteOriginUrl" class="input" name="originUrl" type="url" placeholder="http://127.0.0.1:3000"><small class="muted">HTTP or HTTPS origin. A path prefix is supported.</small></label>
-              <label class="site-origin-field hidden" id="siteStaticRootGroup"><span>Static folder</span><div class="secret-row"><input id="siteStaticRoot" class="input" placeholder="Use Browse to choose a folder" readonly><button id="browseSiteStaticRoot" class="button secondary" type="button">Browse...</button></div><small class="muted">Folder to serve, picked from BurrowGate's static-sites directory.</small></label>
+              <label class="site-origin-field hidden" id="siteStaticRootGroup"><span>Static folder</span><div class="secret-row"><input id="siteStaticRoot" class="input" placeholder="Use Browse to choose a folder" readonly><button id="browseSiteStaticRoot" class="button secondary" type="button">Browse</button></div><small class="muted">Folder to serve, picked from BurrowGate's static-sites directory.</small></label>
               <label class="hidden" id="siteStaticIndexGroup"><span>Index file</span><input id="siteStaticIndexFile" class="input" maxlength="255" placeholder="index.html"><small class="muted">Served for a directory request, and for any unmatched path when SPA fallback is on.</small></label>
-              <label class="check-row hidden" id="siteStaticSpaFallbackGroup"><input id="siteStaticSpaFallback" type="checkbox"><span><strong>SPA fallback</strong><small class="muted">Serve the index file for any unmatched path - needed for client-side routed single-page apps.</small></span></label>
-              <label><span>Schedule hostname change for</span><input id="sitePendingChangeEffectiveAt" class="input" type="datetime-local"><small class="muted">Only used when the public host changes on a site with an active certificate - the HTTPS listener rebuild is deferred to this time instead of happening immediately. Leave blank to apply now. All other changes always apply immediately.</small></label>
+              <label class="check-row hidden" id="siteStaticSpaFallbackGroup"><input id="siteStaticSpaFallback" type="checkbox"><span><strong>SPA fallback</strong><small class="muted">Serve the index file for any unmatched path. Single-page apps with client-side routing need this.</small></span></label>
+              <label><span>Schedule hostname change for</span><input id="sitePendingChangeEffectiveAt" class="input" type="datetime-local"><small class="muted">Only used when the public host changes on a site with an active certificate. The HTTPS listener rebuild is deferred to this time instead of happening immediately. Leave blank to apply now. All other changes always apply immediately.</small></label>
             </div>
             <label class="check-row"><input id="siteEnabled" name="enabled" type="checkbox" checked><span><strong>Site enabled</strong><small class="muted">Disabled sites stop matching incoming requests but keep their stored data.</small></span></label>
             <div id="sitePendingChangeBanner" class="pending-change-banner hidden">
@@ -716,15 +713,15 @@ export function adminPage(): string {
             <div class="section-heading error-response-heading"><div><h3>Request limits</h3><p class="muted">Set safe HTTP request ceilings for this site. Matching route policies can inherit or override each limit.</p></div><button id="siteHttpApplyPhpPreset" class="button secondary compact" type="button">Apply PHP preset</button></div>
             <div class="site-form-grid">
               <label><span>Maximum body (bytes)</span><input id="siteHttpMaxBodyBytes" class="input" type="number" min="0" max="1099511627776" step="1" value="0" required><small class="muted">Rejects oversized bodies with 413. Use 0 for unlimited.</small></label>
-              <label><span>Maximum request target (bytes)</span><input id="siteHttpMaxRequestTargetBytes" class="input" type="number" min="0" max="1048576" step="1" value="0" required><small class="muted">Limits the path and query string; 0 is unlimited.</small></label>
-              <label><span>Maximum request headers (bytes)</span><input id="siteHttpMaxHeaderBytes" class="input" type="number" min="0" max="1048576" step="1" value="0" required><small class="muted">Limits the combined parsed request headers; 0 is unlimited.</small></label>
-              <label><span>Maximum header count</span><input id="siteHttpMaxHeaderCount" class="input" type="number" min="0" max="10000" step="1" value="0" required><small class="muted">Rejects requests with more headers with 431; 0 is unlimited.</small></label>
-              <label><span>Maximum input fields</span><input id="siteHttpMaxInputFields" class="input" type="number" min="0" max="1000000" step="1" value="0" required><small class="muted">Query-string and URL-encoded form fields, each counted separately; 0 is unlimited.</small></label>
-              <label><span>Maximum multipart parts</span><input id="siteHttpMaxMultipartParts" class="input" type="number" min="0" max="1000000" step="1" value="0" required><small class="muted">Counted while the body streams, before it reaches the origin; 0 is unlimited.</small></label>
-              <label><span>Maximum input nesting depth</span><input id="siteHttpMaxInputNestingDepth" class="input" type="number" min="0" max="1024" step="1" value="0" required><small class="muted">Brackets in a field name such as <code>a[b][c]</code>; 0 is unlimited.</small></label>
-              <label class="site-origin-field"><span>Blocked multipart fields</span><textarea id="siteHttpBlockedMultipartFields" class="input code-input compact-code-input" rows="2" spellcheck="false" placeholder="PHP_SESSION_UPLOAD_PROGRESS"></textarea><small class="muted">One field name per line. A multipart body containing one of these names anywhere is rejected, ignoring case, so only list distinctive names: an uploaded file that contains the name is rejected too.</small></label>
+              <label><span>Maximum request target (bytes)</span><input id="siteHttpMaxRequestTargetBytes" class="input" type="number" min="0" max="1048576" step="1" value="0" required><small class="muted">Limits the path and query string. 0 is unlimited.</small></label>
+              <label><span>Maximum request headers (bytes)</span><input id="siteHttpMaxHeaderBytes" class="input" type="number" min="0" max="1048576" step="1" value="0" required><small class="muted">Limits the combined parsed request headers. 0 is unlimited.</small></label>
+              <label><span>Maximum header count</span><input id="siteHttpMaxHeaderCount" class="input" type="number" min="0" max="10000" step="1" value="0" required><small class="muted">Rejects requests with more headers with 431. 0 is unlimited.</small></label>
+              <label><span>Maximum input fields</span><input id="siteHttpMaxInputFields" class="input" type="number" min="0" max="1000000" step="1" value="0" required><small class="muted">Query-string and URL-encoded form fields, each counted separately. 0 is unlimited.</small></label>
+              <label><span>Maximum multipart parts</span><input id="siteHttpMaxMultipartParts" class="input" type="number" min="0" max="1000000" step="1" value="0" required><small class="muted">Counted while the body streams, before it reaches the origin. 0 is unlimited.</small></label>
+              <label><span>Maximum input nesting depth</span><input id="siteHttpMaxInputNestingDepth" class="input" type="number" min="0" max="1024" step="1" value="0" required><small class="muted">Brackets in a field name such as <code>a[b][c]</code>. 0 is unlimited.</small></label>
+              <label class="site-origin-field"><span>Blocked multipart fields</span><textarea id="siteHttpBlockedMultipartFields" class="input code-input compact-code-input" rows="2" spellcheck="false" placeholder="PHP_SESSION_UPLOAD_PROGRESS"></textarea><small class="muted">One field name per line. A multipart body containing one of these names anywhere is rejected, ignoring case, so only list distinctive names. An uploaded file that contains the name is rejected too.</small></label>
             </div>
-            <p class="notice muted">PHP origins: the preset fills in the proxy-side limits from the PHP security advisory of 21 October 2026 (CVE-2026-109618 and CVE-2026-109619). They reduce exposure but do not fix the vulnerabilities, so update PHP as well. Raise the body limit to 32 MiB if the site accepts uploads.</p>
+            <p class="notice muted">For PHP origins, the preset fills in the proxy-side limits from the PHP security advisory of 21 October 2026 (CVE-2026-109618 and CVE-2026-109619). They reduce exposure but do not fix the vulnerabilities, so update PHP as well. Raise the body limit to 32 MiB if the site accepts uploads.</p>
             <div class="section-heading error-response-heading"><div><h3>Safe static-asset cache</h3><p class="muted">Cache public static responses in bounded memory. The cache never stores responses with cookies, private/no-store/no-cache directives, unsafe variants, ranges, HTML, JSON, or authenticated application requests.</p></div></div>
             <label class="check-row"><input id="siteHttpCacheEnabled" type="checkbox"><span><strong>Enable static-asset caching</strong><small class="muted">Disabled by default. Browser verification cookies are ignored for eligibility, but application cookies and Authorization always bypass cache.</small></span></label>
             <div id="siteHttpCacheSettings" class="site-form-grid hidden">
@@ -739,14 +736,14 @@ export function adminPage(): string {
             <div id="siteHttpBodyCaptureSettings" class="site-form-grid hidden">
               <label><span>Maximum request body (bytes)</span><input id="siteHttpBodyCaptureMaxRequest" class="input" type="number" min="0" step="1" required><small class="muted">0 disables request body capture.</small></label>
               <label><span>Maximum response body (bytes)</span><input id="siteHttpBodyCaptureMaxResponse" class="input" type="number" min="0" step="1" required><small class="muted">0 disables response body capture.</small></label>
-              <label><span>Expires at</span><input id="siteHttpBodyCaptureExpiresAt" class="input" type="datetime-local"><small class="muted">Optional. New captures stop after this time; already-captured bodies are unaffected.</small></label>
+              <label><span>Expires at</span><input id="siteHttpBodyCaptureExpiresAt" class="input" type="datetime-local"><small class="muted">Optional. New captures stop after this time and already-captured bodies are unaffected.</small></label>
               <label class="site-origin-field"><span>Content types to capture</span><textarea id="siteHttpBodyCaptureContentTypes" class="input code-input compact-code-input" rows="4" spellcheck="false" required></textarea><small class="muted">Comma or whitespace separated, e.g. <code>application/json</code>. Use <code>*</code> for any text-based type.</small></label>
             </div>
             <div class="section-heading error-response-heading"><div><h3>Header capture</h3><p class="muted">Store request and response headers so they can be inspected, and requests resent, from Recent traffic. Disabled by default.</p></div></div>
             <label class="check-row"><input id="siteHttpHeaderCaptureEnabled" type="checkbox"><span><strong>Enable header capture</strong><small class="muted">Set an expiration if you only need this temporarily.</small></span></label>
             <div id="siteHttpHeaderCaptureSettings" class="site-form-grid hidden">
-              <label class="check-row"><input id="siteHttpHeaderCaptureRedactAuth" type="checkbox"><span><strong>Redact Authorization, Cookie, and Set-Cookie</strong><small class="muted">Recommended. The header name is still captured; only the value is hidden.</small></span></label>
-              <label><span>Expires at</span><input id="siteHttpHeaderCaptureExpiresAt" class="input" type="datetime-local"><small class="muted">Optional. New captures stop after this time; already-captured headers are unaffected.</small></label>
+              <label class="check-row"><input id="siteHttpHeaderCaptureRedactAuth" type="checkbox"><span><strong>Redact Authorization, Cookie, and Set-Cookie</strong><small class="muted">Recommended. The header name is still captured and only the value is hidden.</small></span></label>
+              <label><span>Expires at</span><input id="siteHttpHeaderCaptureExpiresAt" class="input" type="datetime-local"><small class="muted">Optional. New captures stop after this time and already-captured headers are unaffected.</small></label>
               <label class="site-origin-field"><span>Additional headers to redact</span><textarea id="siteHttpHeaderCaptureRedactedHeaders" class="input code-input compact-code-input" rows="3" spellcheck="false"></textarea><small class="muted">Comma or whitespace separated, e.g. <code>x-api-key</code>.</small></label>
             </div>
             <div class="section-heading error-response-heading"><div><h3>Header policies</h3><p class="muted">Change headers at the origin boundary. BurrowGate keeps routing, framing, forwarding, and signed identity headers under proxy control.</p></div></div>
@@ -759,20 +756,20 @@ export function adminPage(): string {
             <div class="section-heading error-response-heading"><div><h3>CORS</h3><p class="muted">Answer cross-origin browser preflight requests directly and add the matching Access-Control headers to real responses. Disabled by default.</p></div></div>
             <label class="check-row"><input id="siteHttpCorsEnabled" type="checkbox"><span><strong>Enable CORS</strong><small class="muted">Preflight (OPTIONS) requests are answered directly and skip verification and access-list sign-in.</small></span></label>
             <div id="siteHttpCorsSettings" class="site-form-grid hidden">
-              <label class="site-origin-field"><span>Allowed origins</span><textarea id="siteHttpCorsOrigins" class="input code-input compact-code-input" rows="3" spellcheck="false" placeholder="https://app.example.com"></textarea><small class="muted">Comma or whitespace separated. Use <code>*</code> to allow any origin - not allowed together with credentials.</small></label>
+              <label class="site-origin-field"><span>Allowed origins</span><textarea id="siteHttpCorsOrigins" class="input code-input compact-code-input" rows="3" spellcheck="false" placeholder="https://app.example.com"></textarea><small class="muted">Comma or whitespace separated. Use <code>*</code> to allow any origin, which is not allowed together with credentials.</small></label>
               <label class="site-origin-field"><span>Allowed methods</span><textarea id="siteHttpCorsMethods" class="input code-input compact-code-input" rows="2" spellcheck="false"></textarea><small class="muted">Comma or whitespace separated, e.g. <code>GET, POST</code>.</small></label>
               <label class="site-origin-field"><span>Allowed request headers</span><textarea id="siteHttpCorsHeaders" class="input code-input compact-code-input" rows="2" spellcheck="false"></textarea><small class="muted">Headers the browser may send, e.g. <code>content-type, authorization</code>.</small></label>
               <label class="site-origin-field"><span>Exposed response headers</span><textarea id="siteHttpCorsExposedHeaders" class="input code-input compact-code-input" rows="2" spellcheck="false"></textarea><small class="muted">Response headers readable by browser JavaScript. Empty by default.</small></label>
               <label class="check-row"><input id="siteHttpCorsCredentials" type="checkbox"><span><strong>Allow credentials</strong><small class="muted">Sends Access-Control-Allow-Credentials. Cannot be combined with a <code>*</code> allowed origin.</small></span></label>
               <label><span>Preflight cache (seconds)</span><input id="siteHttpCorsMaxAge" class="input" type="number" min="0" max="86400" step="1" required><small class="muted">How long browsers may cache a preflight response.</small></label>
             </div>
-            <p id="siteHttpCorsCredentialsWarning" class="notice muted hidden">Allowed origins cannot include <code>*</code> while credentials are allowed - narrow the allowed origins to specific values.</p>
+            <p id="siteHttpCorsCredentialsWarning" class="notice muted hidden">Allowed origins cannot include <code>*</code> while credentials are allowed. Narrow the allowed origins to specific values.</p>
             <div class="section-heading error-response-heading"><div><h3>HSTS</h3><p class="muted">Tell browsers to only reach this site over HTTPS. Disabled by default.</p></div></div>
             <label class="check-row"><input id="siteHttpHstsEnabled" type="checkbox"><span><strong>Enable HSTS</strong><small class="muted">Sends Strict-Transport-Security on every HTTPS response for this site.</small></span></label>
             <div id="siteHttpHstsSettings" class="site-form-grid hidden">
               <label><span>Max age (seconds)</span><input id="siteHttpHstsMaxAge" class="input" type="number" min="0" max="63072000" step="1" required><small id="siteHttpHstsMaxAgeDays" class="muted"></small></label>
               <label class="check-row"><input id="siteHttpHstsIncludeSubDomains" type="checkbox"><span><strong>Include subdomains</strong><small class="muted">Applies the policy to every subdomain of this site's hostname too.</small></span></label>
-              <label class="check-row"><input id="siteHttpHstsPreload" type="checkbox"><span><strong>Preload</strong><small class="muted">Requires include subdomains and a max age of at least 1 year. Submitting to a browser preload list is very hard to reverse - only enable this once you're certain every subdomain supports HTTPS.</small></span></label>
+              <label class="check-row"><input id="siteHttpHstsPreload" type="checkbox"><span><strong>Preload</strong><small class="muted">Requires include subdomains and a max age of at least 1 year. Submitting to a browser preload list is very hard to reverse, so only enable this once you're certain every subdomain supports HTTPS.</small></span></label>
             </div>
           </section>
           <section class="error-response-editor hidden" data-site-editor-panel="access">
@@ -799,14 +796,14 @@ export function adminPage(): string {
             </div>
             <div id="originPoolRuntime" class="health-runtime hidden">
               <div class="section-heading compact-heading"><div><h4>Origin pool</h4><p class="muted">Unhealthy origins are excluded automatically. Draining origins keep existing sessions but receive no new assignments.</p></div><button id="newOrigin" class="button secondary compact" type="button">Add origin</button></div>
-              <div id="originPoolList" class="health-event-list"><p class="muted">Loading origins...</p></div>
+              <div id="originPoolList" class="health-event-list"><p class="muted">Loading origins</p></div>
               <div id="originForm" class="site-form hidden">
                 <input id="originId" type="hidden" form="originValidationForm">
                 <div class="site-form-grid">
                   <label><span>Name</span><input id="originName" class="input" form="originValidationForm" maxlength="255" placeholder="Application node 2" required><small class="muted">Shown in monitoring, health history, and traffic tables.</small></label>
                   <label><span>Origin type</span><select id="originType" class="select" form="originValidationForm"><option value="proxy">Reverse proxy (HTTP/HTTPS)</option><option value="static">Static files (served from disk)</option></select><small class="muted">Static files are served directly by BurrowGate from a folder.</small></label>
                   <label class="site-origin-field" id="originUrlGroup"><span>Origin URL</span><input id="originUrl" class="input" form="originValidationForm" type="url" placeholder="http://10.0.0.21:3000"><small class="muted">Base HTTP or HTTPS address for this backend server.</small></label>
-                  <label class="site-origin-field hidden" id="originStaticRootGroup"><span>Static folder</span><div class="secret-row"><input id="originStaticRoot" class="input" form="originValidationForm" placeholder="Use Browse to choose a folder" readonly><button id="browseOriginStaticRoot" class="button secondary" type="button">Browse...</button></div><small class="muted">Folder to serve, picked from BurrowGate's static-sites directory.</small></label>
+                  <label class="site-origin-field hidden" id="originStaticRootGroup"><span>Static folder</span><div class="secret-row"><input id="originStaticRoot" class="input" form="originValidationForm" placeholder="Use Browse to choose a folder" readonly><button id="browseOriginStaticRoot" class="button secondary" type="button">Browse</button></div><small class="muted">Folder to serve, picked from BurrowGate's static-sites directory.</small></label>
                   <label class="hidden" id="originStaticIndexGroup"><span>Index file</span><input id="originStaticIndexFile" class="input" form="originValidationForm" maxlength="255" placeholder="index.html"><small class="muted">Served for a directory request, and for any unmatched path when SPA fallback is on.</small></label>
                   <label class="check-row hidden" id="originStaticSpaFallbackGroup"><input id="originStaticSpaFallback" form="originValidationForm" type="checkbox"><span><strong>SPA fallback</strong><small class="muted">Serve the index file for any unmatched path.</small></span></label>
                   <label><span>Priority</span><input id="originPriority" class="input" form="originValidationForm" type="number" min="0" max="10000" value="10" required><small class="muted">Lower values are preferred in failover mode.</small></label>
@@ -814,10 +811,10 @@ export function adminPage(): string {
                   <label class="site-origin-field" id="originHealthPathGroup"><span>Health path override</span><input id="originHealthPath" class="input" form="originValidationForm" maxlength="2048" placeholder="Use the site health path"><small class="muted">Leave blank to use the site-level health-check path. Static origins are never health-checked.</small></label>
                 </div>
                 <label class="check-row"><input id="originEnabled" form="originValidationForm" type="checkbox" checked><span><strong>Origin enabled</strong><small class="muted">Disabled origins remain configured but receive no traffic.</small></span></label>
-                <label class="check-row"><input id="originDraining" form="originValidationForm" type="checkbox"><span><strong>Drain origin</strong><small class="muted">Existing sticky sessions continue using it; new assignments avoid it.</small></span></label>
+                <label class="check-row"><input id="originDraining" form="originValidationForm" type="checkbox"><span><strong>Drain origin</strong><small class="muted">Existing sticky sessions continue using it and new assignments avoid it.</small></span></label>
                 <div id="originMtlsGroup">
                 <div class="section-heading error-response-heading"><div><h3>Origin server certificate trust</h3><p class="muted">Validate this origin's TLS certificate against a specific certificate instead of the public CA store. Works whether or not mTLS below is enabled.</p></div></div>
-                <p class="muted">Don't have a certificate for your origin? Click <strong>Generate origin certificate</strong> below - BurrowGate creates one for you to install on the origin as its HTTPS certificate. Use this alone if your origin can't verify client certificates.</p>
+                <p class="muted">Don't have a certificate for your origin? Click <strong>Generate origin certificate</strong> below and BurrowGate creates one for you to install on the origin as its HTTPS certificate. Use this alone if your origin can't verify client certificates.</p>
                 <div id="originTrustedCaActions" class="row site-form-actions hidden">
                   <button id="generateOriginCertificate" class="button secondary compact" type="button">Generate origin certificate</button>
                   <button id="downloadOriginTrustedCa" class="button secondary compact hidden" type="button">Download certificate</button>
@@ -838,7 +835,7 @@ export function adminPage(): string {
                 </div>
                 <div class="section-heading error-response-heading"><div><h3>mTLS to this origin</h3><p class="muted">Present a client certificate when connecting to this origin over HTTPS. Disabled by default.</p></div></div>
                 <label class="check-row"><input id="originMtlsEnabled" form="originValidationForm" type="checkbox"><span><strong>Enable mTLS</strong><small class="muted" id="originMtlsStatus"></small></span></label>
-                <p class="muted">Don't have a certificate? Click <strong>Generate certificate</strong> below and BurrowGate creates one for you - download it and install it as a trusted client certificate on your origin server.</p>
+                <p class="muted">Don't have a certificate? Click <strong>Generate certificate</strong> below and BurrowGate creates one for you. Download it and install it as a trusted client certificate on your origin server.</p>
                 <div id="originMtlsActions" class="row site-form-actions hidden">
                   <button id="generateOriginMtlsCertificate" class="button secondary compact" type="button">Generate certificate</button>
                   <button id="downloadOriginMtlsCertificate" class="button secondary compact hidden" type="button">Download certificate</button>
@@ -885,13 +882,13 @@ export function adminPage(): string {
             </div>
           </section>
 					<section class="error-response-editor hidden" data-site-editor-panel="responses">
-						<div class="section-heading error-response-heading"><div><h3>Challenge page</h3><p class="muted">Customize the browser-verification page shown before a visitor receives a session. Each challenge type has its own template - pick one below.</p></div></div>
+						<div class="section-heading error-response-heading"><div><h3>Challenge page</h3><p class="muted">Customize the browser-verification page shown before a visitor receives a session. Each challenge type has its own template. Pick one below.</p></div></div>
 						<nav id="challengeTemplateTabs" class="site-editor-tabs" aria-label="Challenge page template" role="tablist"></nav>
 						<div class="error-response-settings">
 							<div class="section-heading compact-heading"><div><h4>HTML template</h4><p class="muted">Placeholder values are HTML escaped. {{challengeScript}} is required.</p></div><button id="resetChallengeHtmlTemplate" class="button secondary compact" type="button">Reset to default</button></div>
 							<textarea id="siteChallengeHtmlTemplate" class="input code-input error-template-input" rows="22" spellcheck="false"></textarea>
 							<div><strong>Available placeholders</strong><div id="challengePlaceholderList" class="placeholder-list"></div></div>
-							<div class="section-heading compact-heading"><div><h4>Text</h4><p class="muted">Override the text shown to visitors for this challenge - useful for translating it into your own language.</p></div></div>
+							<div class="section-heading compact-heading"><div><h4>Text</h4><p class="muted">Override the text shown to visitors for this challenge, which is useful for translating it into your own language.</p></div></div>
 							<div id="challengeTextFields" class="site-form-grid"></div>
 							<div class="section-heading compact-heading"><div><h4>Content Security Policy</h4><p class="muted">Extra sources to allow for this challenge's page, layered on top of whatever it already allows by default (shown below each field). Space-separated, e.g. <code>https://cdn.example.com</code>.</p></div></div>
 							<div id="challengeCspFields" class="site-form-grid"></div>
@@ -973,7 +970,7 @@ ${usersModalMarkup()}
     <div class="modal-header"><h2>Dashboard single sign-on</h2><button class="button secondary icon-button modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
     <div class="modal-body">
       <article class="card">
-        <div class="pad section-heading"><div><h2>OpenID Connect</h2><p class="muted">Let dashboard users sign in through an external identity provider (Authentik, Keycloak, Authelia, Microsoft ADFS, Azure/Entra ID, Okta, Duo, ...). New accounts are provisioned with the Member role and no permissions until an administrator grants access.</p></div><button id="saveAdminSso" class="button" type="button">Save</button></div>
+        <div class="pad section-heading"><div><h2>OpenID Connect</h2><p class="muted">Let dashboard users sign in through an external identity provider such as Authentik, Keycloak, Authelia, Microsoft ADFS, Azure/Entra ID, Okta or Duo. New accounts are provisioned with the Member role and no permissions until an administrator grants access.</p></div><button id="saveAdminSso" class="button" type="button">Save</button></div>
         <div class="pad pad-topless grid">
           <label class="check-row"><input id="adminSsoEnabled" type="checkbox"><span><strong>Enable single sign-on</strong><small class="muted">Adds a "Sign in with SSO" option to the dashboard login page.</small></span></label>
           <label class="check-row"><input id="adminSsoEnforce" type="checkbox"><span><strong>Require single sign-on</strong><small class="muted">Hides the password form by default. A "Use a local account instead" link always remains available so administrators cannot be locked out.</small></span></label>
@@ -1020,7 +1017,7 @@ ${usersModalMarkup()}
     <div class="modal-body">
       <p class="muted">Folders are confined to BurrowGate's static-sites directory. Copy or sync your site's files there first, then pick the folder to serve.</p>
       <div class="row between"><strong id="staticBrowserPath">/</strong><button id="staticBrowserUp" class="button secondary compact" type="button" disabled>Up one level</button></div>
-      <div id="staticBrowserList" class="health-event-list"><p class="muted">Loading folders...</p></div>
+      <div id="staticBrowserList" class="health-event-list"><p class="muted">Loading folders</p></div>
       <div class="row site-form-actions"><button id="staticBrowserSelect" class="button" type="button">Use this folder</button><button class="button secondary modal-close" type="button" data-modal-close>Cancel</button></div>
     </div>
   </div>
@@ -1029,11 +1026,11 @@ ${usersModalMarkup()}
   <div class="modal modal-xlarge">
     <div class="modal-header"><h2>Request detail</h2><button class="button secondary icon-button modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
     <div class="modal-body">
-      <div id="eventDetailBody">Loading...</div>
+      <div id="eventDetailBody">Loading</div>
     </div>
   </div>
 </div>
-<div id="toast" class="toast hidden" role="status"></div>
-</main><script src="/_burrowgate/static/chart.umd.js"></script><script type="module" src="/_burrowgate/static/admin.js"></script><script src="/_burrowgate/static/update-check.js"></script>`,
-	);
+`,
+		module: "web-proxy/main.js",
+	});
 }

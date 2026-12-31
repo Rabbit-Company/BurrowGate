@@ -61,10 +61,6 @@ export function registerChallengeRoutes(app: Web<any>): void {
 			new Response(Bun.file("public/favicon.svg"), { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400" } }),
 	);
 	app.get(
-		"/_burrowgate/static/burrowgate.css",
-		() => new Response(Bun.file("public/burrowgate.css"), { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=3600" } }),
-	);
-	app.get(
 		"/_burrowgate/static/pow-worker.js",
 		() =>
 			new Response(Bun.file("public/pow-worker.js"), {

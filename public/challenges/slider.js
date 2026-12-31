@@ -11,7 +11,7 @@
 
 	const { trackWidth, pieceSize, targetX, tolerancePx } = challenge.publicData;
 	const pieceShape = challenge.publicData.pieceShape || "circle";
-	const pieceColor = challenge.publicData.pieceColor || "#7c3aed";
+	const pieceColor = challenge.publicData.pieceColor || "#2563eb";
 	const targetColor = challenge.publicData.targetColor || "#22d3ee";
 	const trackColor = challenge.publicData.trackColor || "#94a3b8";
 	const backgroundColor = challenge.publicData.backgroundColor || "#0b1220";

@@ -30,14 +30,6 @@ export function registerCrowdSecAdminRoutes(app: Web<any>): void {
 		(await getAdminSession(ctx.req)) ? htmlResponse(crowdSecPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
 	);
 
-	app.get(
-		"/_burrowgate/static/crowdsec-admin.js",
-		() =>
-			new Response(Bun.file("public/crowdsec-admin.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
 	/** The bouncer API key is never returned, only whether one is stored. */
 	app.get("/_burrowgate/api/admin/crowdsec/status", async (ctx) => {
 		const guarded = await guard(ctx.req);

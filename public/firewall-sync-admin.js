@@ -1,3 +1,7 @@
+import { formatDateTime } from "./ui/date-format.js";
+import { withBusyButton } from "./ui/busy.js";
+import { showToast as toast } from "./ui/toast.js";
+import { confirmAction } from "./ui/confirm.js";
 const ADMIN_API = "/_burrowgate/api/admin/firewall-sync";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const byId = (id) => document.getElementById(id);
@@ -7,8 +11,7 @@ const escapeHtml = (value) =>
 
 function formatDate(value) {
 	if (value === null || value === undefined) return "-";
-	const date = new Date(Number(value));
-	return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
+	return formatDateTime(value);
 }
 
 let pendingDurabilityWarning = false;
@@ -26,16 +29,12 @@ async function api(path, options = {}) {
 }
 
 function showToast(message, kind = "ok") {
-	const toast = byId("toast");
 	if (kind === "ok" && pendingDurabilityWarning) {
-		message = `${message} Not yet confirmed durable on a majority of cluster members - will retry.`;
+		message = `${message} Not yet confirmed durable on a majority of cluster members. It will be retried.`;
 		kind = "warn";
 	}
 	pendingDurabilityWarning = false;
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
+	toast(message, kind);
 }
 
 function openModal(name) {
@@ -86,7 +85,7 @@ function renderWhitelist() {
       </tr>`,
 				)
 				.join("")
-		: '<tr><td colspan="4" class="empty-cell">No whitelist entries yet.</td></tr>';
+		: '<tr><td colspan="4" class="empty-cell"><strong>No whitelist entries yet</strong>Add your own admin IP before enabling a provider, so a false ban cannot lock you out.</td></tr>';
 	byId("whitelistRows")
 		.querySelectorAll("[data-remove-whitelist]")
 		.forEach((button) => button.addEventListener("click", () => void removeWhitelistEntry(button.dataset.removeWhitelist)));
@@ -170,7 +169,7 @@ function renderProviders() {
       </tr>`,
 				)
 				.join("")
-		: '<tr><td colspan="7" class="empty-cell">No providers configured yet.</td></tr>';
+		: '<tr><td colspan="7" class="empty-cell"><strong>No providers yet</strong>Add one to push banned IPs to an external firewall.</td></tr>';
 	byId("providerRows")
 		.querySelectorAll("[data-edit]")
 		.forEach((button) => button.addEventListener("click", () => openProviderForm(providers.find((provider) => provider.id === button.dataset.edit))));
@@ -202,7 +201,7 @@ async function syncProviderNow(id) {
 }
 
 async function deleteProvider(id) {
-	if (!confirm("Delete this provider? BurrowGate will try to remove its remote firewall entries too.")) return;
+	if (!(await confirmAction("Delete this provider? BurrowGate will try to remove its remote firewall entries too."))) return;
 	try {
 		const result = await api(`/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
 		await loadProviders();
@@ -228,7 +227,6 @@ function updateAckRow() {
 }
 
 function openProviderForm(provider) {
-	byId("providerTestResult").classList.add("hidden");
 	byId("providerId").value = provider?.id ?? "";
 	byId("providerDialogTitle").textContent = provider ? "Edit provider" : "Add provider";
 	byId("providerName").value = provider?.name ?? "";
@@ -291,7 +289,7 @@ function openProviderForm(provider) {
 
 async function loadUnifiSites() {
 	const status = byId("unifiSitesStatus");
-	status.textContent = "Loading...";
+	status.textContent = "Loading";
 	status.className = "muted";
 	try {
 		const result = await api("/providers/unifi/sites", {
@@ -317,7 +315,7 @@ async function loadUnifiSites() {
 
 async function loadOvhIps() {
 	const status = byId("ovhIpsStatus");
-	status.textContent = "Loading...";
+	status.textContent = "Loading";
 	status.className = "muted";
 	try {
 		const result = await api("/providers/ovh/ips", {
@@ -345,7 +343,7 @@ async function loadOvhIps() {
 
 async function loadAwsNacls() {
 	const status = byId("awsNaclsStatus");
-	status.textContent = "Loading...";
+	status.textContent = "Loading";
 	status.className = "muted";
 	try {
 		const result = await api("/providers/aws-nacl/network-acls", {
@@ -380,7 +378,7 @@ function updateCloudflareRuleExpression() {
 
 async function loadCloudflareAccounts() {
 	const status = byId("cfAccountsStatus");
-	status.textContent = "Loading...";
+	status.textContent = "Loading";
 	status.className = "muted";
 	try {
 		const result = await api("/providers/cloudflare/accounts", {
@@ -401,7 +399,7 @@ async function loadCloudflareAccounts() {
 
 async function requestOvhCredential() {
 	const status = byId("ovhCredentialStatus");
-	status.textContent = "Requesting...";
+	status.textContent = "Requesting";
 	status.className = "muted";
 	try {
 		const result = await api("/providers/ovh/credential", {
@@ -490,22 +488,18 @@ async function saveProvider() {
 
 async function testProviderConnection() {
 	const id = byId("providerId").value;
-	const result = byId("providerTestResult");
 	if (!id) {
-		result.textContent = "Save the provider first, then test the connection.";
-		result.classList.remove("hidden");
+		showToast("Save the provider first, then test the connection.", "warn");
 		return;
 	}
-	result.textContent = "Testing...";
-	result.classList.remove("hidden");
-	try {
-		const outcome = await api(`/providers/${encodeURIComponent(id)}/test`, { method: "POST" });
-		result.textContent = outcome.message;
-		result.className = outcome.ok ? "muted" : "muted error-text";
-	} catch (error) {
-		result.textContent = error.message;
-		result.className = "muted error-text";
-	}
+	await withBusyButton(byId("providerTest"), async () => {
+		try {
+			const outcome = await api(`/providers/${encodeURIComponent(id)}/test`, { method: "POST" });
+			showToast(outcome.message, outcome.ok ? "ok" : "bad");
+		} catch (error) {
+			showToast(error.message, "bad");
+		}
+	});
 }
 
 async function loadAll() {

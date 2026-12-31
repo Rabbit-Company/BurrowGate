@@ -13,7 +13,7 @@
 	const optionColor = challenge.publicData.optionColor || "#0f172a";
 	const optionBorderColor = challenge.publicData.optionBorderColor || "#202d4b";
 	const optionTextColor = challenge.publicData.optionTextColor || "#e5e7eb";
-	const accentColor = challenge.publicData.accentColor || "#7c3aed";
+	const accentColor = challenge.publicData.accentColor || "#2563eb";
 	const MAX_OPTIONS = 4;
 
 	// Element contract: [data-bg-quiz="progress"] and/or ["options"] are reused as-is if present;

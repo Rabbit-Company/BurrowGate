@@ -107,7 +107,7 @@ export const BASE_CHALLENGE_TEXTS: ReadonlyArray<{ key: string; label: string; d
 ];
 
 const LOGO_DATA_URI =
-	"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20role%3D%22img%22%20aria-label%3D%22BurrowGate%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%2264%22%20y2%3D%2264%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20stop-color%3D%22%238b5cf6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%236d28d9%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2216%22%20fill%3D%22url(%23bg)%22%2F%3E%3Cellipse%20cx%3D%2225%22%20cy%3D%2216%22%20rx%3D%224%22%20ry%3D%2210%22%20transform%3D%22rotate(-12%2025%2016)%22%20fill%3D%22%23ffffff%22%2F%3E%3Cellipse%20cx%3D%2239%22%20cy%3D%2216%22%20rx%3D%224%22%20ry%3D%2210%22%20transform%3D%22rotate(12%2039%2016)%22%20fill%3D%22%23ffffff%22%2F%3E%3Cpath%20fill%3D%22%23ffffff%22%20fill-rule%3D%22evenodd%22%20d%3D%22M32%2019.5l17.5%205.5v11.5c0%2010.8-7.2%2017.8-17.5%2021.5-10.3-3.7-17.5-10.7-17.5-21.5V25zM26.2%2049.5V40.3a5.8%205.8%200%200%201%2011.6%200v9.2z%22%2F%3E%3Crect%20x%3D%2226.2%22%20y%3D%2246.3%22%20width%3D%2211.6%22%20height%3D%223.2%22%20fill%3D%22%2322d3ee%22%2F%3E%3C%2Fsvg%3E";
+	"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20role%3D%22img%22%20aria-label%3D%22BurrowGate%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%2264%22%20y2%3D%2264%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20stop-color%3D%22%233b82f6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231d4ed8%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2216%22%20fill%3D%22url(%23bg)%22%2F%3E%3Cellipse%20cx%3D%2225%22%20cy%3D%2216%22%20rx%3D%224%22%20ry%3D%2210%22%20transform%3D%22rotate(-12%2025%2016)%22%20fill%3D%22%23ffffff%22%2F%3E%3Cellipse%20cx%3D%2239%22%20cy%3D%2216%22%20rx%3D%224%22%20ry%3D%2210%22%20transform%3D%22rotate(12%2039%2016)%22%20fill%3D%22%23ffffff%22%2F%3E%3Cpath%20fill%3D%22%23ffffff%22%20fill-rule%3D%22evenodd%22%20d%3D%22M32%2019.5l17.5%205.5v11.5c0%2010.8-7.2%2017.8-17.5%2021.5-10.3-3.7-17.5-10.7-17.5-21.5V25zM26.2%2049.5V40.3a5.8%205.8%200%200%201%2011.6%200v9.2z%22%2F%3E%3Crect%20x%3D%2226.2%22%20y%3D%2246.3%22%20width%3D%2211.6%22%20height%3D%223.2%22%20fill%3D%22%2322d3ee%22%2F%3E%3C%2Fsvg%3E";
 
 export const DEFAULT_CHALLENGE_HTML_TEMPLATE = `<!doctype html>
 <html lang="en">
@@ -121,7 +121,7 @@ export const DEFAULT_CHALLENGE_HTML_TEMPLATE = `<!doctype html>
 	<style>
 		:root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 		* { box-sizing: border-box; }
-		body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #e5e7eb; background: radial-gradient(circle at top, #312e81 0, #111827 42%, #030712 100%); }
+		body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #e5e7eb; background: radial-gradient(circle at top, #1e3a8a 0, #111827 42%, #030712 100%); }
 		main { width: min(560px, 100%); padding: 36px; border: 1px solid rgba(148, 163, 184, .22); border-radius: 20px; background: rgba(15, 23, 42, .9); box-shadow: 0 24px 80px rgba(0, 0, 0, .4); }
 		.brand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; font-weight: 700; }
 		.logo { width: 42px; height: 42px; flex: none; background: url("${LOGO_DATA_URI}") center / contain no-repeat; }
@@ -129,11 +129,11 @@ export const DEFAULT_CHALLENGE_HTML_TEMPLATE = `<!doctype html>
 		h1 { margin: 0 0 22px; font-size: clamp(24px, 5vw, 34px); }
 		.status { margin: 0; color: #cbd5e1; line-height: 1.65; min-height: 1.65em; }
 		.progress { position: relative; margin: 26px 0 22px; height: 6px; border-radius: 999px; overflow: hidden; background: rgba(148, 163, 184, .16); }
-		.progress::after { content: ""; position: absolute; inset: 0; width: 40%; border-radius: inherit; background: linear-gradient(90deg, #8b5cf6, #22d3ee); animation: slide 1.15s ease-in-out infinite; }
+		.progress::after { content: ""; position: absolute; inset: 0; width: 40%; border-radius: inherit; background: linear-gradient(90deg, #3b82f6, #22d3ee); animation: slide 1.15s ease-in-out infinite; }
 		@keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
 		@media (prefers-reduced-motion: reduce) { .progress::after { animation: none; width: 100%; } }
 		.footnote { margin: 0; padding-top: 22px; border-top: 1px solid rgba(148, 163, 184, .18); font-size: 13px; color: #64748b; line-height: 1.6; }
-		.footnote strong { color: #a78bfa; font-weight: 600; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+		.footnote strong { color: #60a5fa; font-weight: 600; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 		noscript { display: block; margin-top: 20px; padding: 12px 14px; border-radius: 10px; background: rgba(190, 18, 60, .16); color: #fda4af; font-size: 13px; }
 		@media (max-width: 520px) {
 			body { padding: 0; }
@@ -190,7 +190,7 @@ export function buildChallengeTemplate(options: ChallengeTemplateOptions = {}): 
 	<style>
 		:root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 		* { box-sizing: border-box; }
-		body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #e5e7eb; background: radial-gradient(circle at top, #312e81 0, #111827 42%, #030712 100%); }
+		body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #e5e7eb; background: radial-gradient(circle at top, #1e3a8a 0, #111827 42%, #030712 100%); }
 		main { width: min(${mainMaxWidth}, 100%); padding: 36px; border: 1px solid rgba(148, 163, 184, .22); border-radius: 20px; background: rgba(15, 23, 42, .9); box-shadow: 0 24px 80px rgba(0, 0, 0, .4); }
 		.brand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; font-weight: 700; }
 		.logo { width: 42px; height: 42px; flex: none; background: url("${LOGO_DATA_URI}") center / contain no-repeat; }

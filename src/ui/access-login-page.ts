@@ -35,7 +35,7 @@ if (!isWebauthnSupported()) button.disabled = true;
 button?.addEventListener("click", async () => {
 	button.disabled = true;
 	status.hidden = false;
-	status.textContent = "Waiting for your security key...";
+	status.textContent = "Waiting for your security key";
 	try {
 		const optionsResponse = await fetch("/_burrowgate/api/access/login/webauthn/register/options", { method: "POST" });
 		if (!optionsResponse.ok) throw new Error("Could not start registration");
@@ -78,7 +78,7 @@ if (!isWebauthnSupported()) button.disabled = true;
 button?.addEventListener("click", async () => {
 	button.disabled = true;
 	status.hidden = false;
-	status.textContent = "Waiting for your security key...";
+	status.textContent = "Waiting for your security key";
 	try {
 		const optionsResponse = await fetch("/_burrowgate/api/access/login/webauthn/authenticate/options", { method: "POST" });
 		if (!optionsResponse.ok) throw new Error("Could not start verification");

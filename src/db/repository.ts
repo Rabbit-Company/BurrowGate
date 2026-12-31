@@ -280,6 +280,48 @@ export interface TrafficMetricPoint {
 	averageLatency: number;
 }
 
+export interface StatusClassMetricPoint {
+	bucket: number;
+	status2xx: number;
+	status3xx: number;
+	status4xx: number;
+	status5xx: number;
+	statusOther: number;
+}
+
+export interface LatencyBandMetricPoint {
+	bucket: number;
+	under50: number;
+	from50: number;
+	from100: number;
+	from250: number;
+	from500: number;
+	from1000: number;
+	from2500: number;
+}
+
+export interface OverviewTotals {
+	requests: number;
+	blocked: number;
+	errors: number;
+	cacheHits: number;
+	cacheMisses: number;
+	uniqueIps: number;
+	averageLatency: number;
+	challenges: number;
+}
+
+export interface OverviewTrendPoint {
+	bucket: number;
+	requests: number;
+	uniqueIps: number;
+	blocked: number;
+	errors: number;
+	averageLatency: number | null;
+	cacheHitRatio: number | null;
+	challenges: number;
+}
+
 export interface CacheMetricPoint {
 	bucket: number;
 	hits: number;
@@ -333,6 +375,63 @@ function emptyMetricPoints<T extends { bucket: number }>(startBucket: number, en
 	for (let bucket = firstBucket; bucket <= endBucket; bucket += bucketMs) points.push(factory(bucket));
 	return points;
 }
+
+function fillMetricPoints<T extends { bucket: number }>(
+	rows: T[],
+	startBucket: number,
+	endTime: number,
+	bucketMs: number,
+	factory: (bucket: number) => T,
+): T[] {
+	const byBucket = new Map(rows.map((row) => [row.bucket, row]));
+	return emptyMetricPoints(startBucket, endTime, bucketMs, (bucket) => byBucket.get(bucket) ?? factory(bucket));
+}
+
+const BLOCKED_DECISIONS_SQL = "'blocked','route-blocked','bot-blocked','managed-protection-blocked','websocket-policy-denied','rate-limited','request-limited'";
+
+async function overviewTotals(siteId: string | string[] | undefined, since: number, until: number): Promise<OverviewTotals> {
+	const eventSiteFilter = siteScopeFilter(siteId);
+	const flowSiteFilter = siteScopeFilter(siteId);
+	const blockedDecisions = db.unsafe(BLOCKED_DECISIONS_SQL);
+	const [eventStats] = (await db`
+      SELECT
+        COUNT(*) AS requests,
+        SUM(CASE WHEN decision IN (${blockedDecisions}) THEN 1 ELSE 0 END) AS blocked,
+        SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END) AS errors,
+        SUM(CASE WHEN cache_status='hit' THEN 1 ELSE 0 END) AS cache_hits,
+        SUM(CASE WHEN cache_status='miss' THEN 1 ELSE 0 END) AS cache_misses,
+        COUNT(DISTINCT ip) AS unique_ips,
+        COALESCE(AVG(latency_ms),0) AS average_latency
+      FROM request_events
+      WHERE created_at >= ${since} AND created_at <= ${until} ${eventSiteFilter}
+    `) as Array<{
+		requests: number | string;
+		blocked: number | string;
+		errors: number | string;
+		cache_hits: number | string;
+		cache_misses: number | string;
+		unique_ips: number | string;
+		average_latency: number | string;
+	}>;
+	const [challenges] =
+		(await db`SELECT COUNT(*) AS count FROM challenge_flows WHERE created_at >= ${since} AND created_at <= ${until} ${flowSiteFilter}`) as Array<{
+			count: number | string;
+		}>;
+	return {
+		requests: toNumber(eventStats?.requests),
+		blocked: toNumber(eventStats?.blocked),
+		errors: toNumber(eventStats?.errors),
+		cacheHits: toNumber(eventStats?.cache_hits),
+		cacheMisses: toNumber(eventStats?.cache_misses),
+		uniqueIps: toNumber(eventStats?.unique_ips),
+		averageLatency: toNumber(eventStats?.average_latency),
+		challenges: toNumber(challenges?.count),
+	};
+}
+
+type StatusClassColumn = "status_2xx" | "status_3xx" | "status_4xx" | "status_5xx";
+type LatencyBandColumn =
+	"latency_under_50" | "latency_from_50" | "latency_from_100" | "latency_from_250" | "latency_from_500" | "latency_from_1000" | "latency_from_2500";
 
 function toNumber(value: unknown): number {
 	const converted = Number(value ?? 0);
@@ -1643,6 +1742,72 @@ export const repository = {
     `) as LatencyMinuteRow[];
 		return { series: latencySeriesFromRows(since, until, bucketMs, rows) };
 	},
+	async originAvailabilityMetrics(
+		siteId: string | string[] | undefined,
+		since: number,
+		until: number,
+		bucketMs: number,
+	): Promise<{
+		origins: Array<{ id: string; siteId: string; checks: number; timeouts: number }>;
+		series: Array<{ bucket: number; values: Record<string, number | null> }>;
+	}> {
+		const siteFilter = siteScopeFilter(siteId);
+		const minuteSince = Math.floor(since / 60_000) * 60_000;
+		const bucket = metricBucketExpression("bucket_start", bucketMs);
+		const rows = (await db`
+      SELECT origin_id, site_id, ${bucket} * ${bucketMs} AS bucket,
+        COALESCE(SUM(total_count),0) AS total_count,
+        COALESCE(SUM(timeout_count),0) AS timeout_count
+      FROM origin_latency_minutes
+      WHERE bucket_start >= ${minuteSince} AND bucket_start <= ${until} ${siteFilter}
+      GROUP BY origin_id, site_id, ${bucket}
+      ORDER BY bucket ASC
+    `) as Array<{ origin_id: string; site_id: string; bucket: number | string; total_count: number | string; timeout_count: number | string }>;
+		const origins = new Map<string, { id: string; siteId: string; checks: number; timeouts: number }>();
+		const points = emptyMetricPoints(since, until, bucketMs, (value) => ({ bucket: value, values: {} as Record<string, number | null> }));
+		const byBucket = new Map(points.map((point) => [point.bucket, point]));
+		for (const row of rows) {
+			const checks = toNumber(row.total_count);
+			const timeouts = Math.min(checks, toNumber(row.timeout_count));
+			if (checks <= 0) continue;
+			const origin = origins.get(row.origin_id) ?? { id: row.origin_id, siteId: row.site_id, checks: 0, timeouts: 0 };
+			origin.checks += checks;
+			origin.timeouts += timeouts;
+			origins.set(row.origin_id, origin);
+			const point = byBucket.get(toNumber(row.bucket));
+			if (point) point.values[row.origin_id] = Math.round(((checks - timeouts) / checks) * 10_000) / 100;
+		}
+		for (const point of points) {
+			for (const id of origins.keys()) point.values[id] ??= null;
+		}
+		return { origins: [...origins.values()], series: points };
+	},
+	async hourlyRequestMetrics(
+		siteId: string | string[] | undefined,
+		since: number,
+		until: number,
+	): Promise<Array<{ bucket: number; requests: number; blocked: number }>> {
+		const hourMs = 3_600_000;
+		const siteFilter = siteScopeFilter(siteId);
+		const bucket = metricBucketExpression("created_at", hourMs);
+		const blockedDecisions = db.unsafe(BLOCKED_DECISIONS_SQL);
+		const rows = (await db`
+      SELECT ${bucket} * ${hourMs} AS bucket,
+        COUNT(*) AS requests,
+        SUM(CASE WHEN decision IN (${blockedDecisions}) THEN 1 ELSE 0 END) AS blocked
+      FROM request_events
+      WHERE created_at >= ${since} AND created_at <= ${until} ${siteFilter}
+      GROUP BY ${bucket}
+      ORDER BY bucket ASC
+    `) as Array<{ bucket: number | string; requests: number | string; blocked: number | string }>;
+		return fillMetricPoints(
+			rows.map((row) => ({ bucket: toNumber(row.bucket), requests: toNumber(row.requests), blocked: toNumber(row.blocked) })),
+			since,
+			until,
+			hourMs,
+			(value) => ({ bucket: value, requests: 0, blocked: 0 }),
+		);
+	},
 	async deleteOriginLatencyBeforeForSiteBatch(siteId: string, cutoff: number, limit: number): Promise<number> {
 		if (isMySqlDatabase()) {
 			return deletedRowCount(
@@ -2821,6 +2986,8 @@ export const repository = {
 		requestScope?: RequestScope,
 	): Promise<{
 		series: TrafficMetricPoint[];
+		statuses: StatusClassMetricPoint[];
+		latencyBands: LatencyBandMetricPoint[];
 		decisions: Array<{ decision: string; count: number }>;
 		methods: Array<{ method: string; count: number }>;
 		uniqueIps: number;
@@ -2838,19 +3005,32 @@ export const repository = {
 		COUNT(DISTINCT ip) AS unique_ips,
 		SUM(CASE WHEN decision IN ('blocked','route-blocked','bot-blocked','managed-protection-blocked','websocket-policy-denied','rate-limited','request-limited') THEN 1 ELSE 0 END) AS blocked,
         SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END) AS errors,
-        COALESCE(AVG(latency_ms), 0) AS average_latency
+        COALESCE(AVG(latency_ms), 0) AS average_latency,
+        SUM(CASE WHEN status >= 200 AND status < 300 THEN 1 ELSE 0 END) AS status_2xx,
+        SUM(CASE WHEN status >= 300 AND status < 400 THEN 1 ELSE 0 END) AS status_3xx,
+        SUM(CASE WHEN status >= 400 AND status < 500 THEN 1 ELSE 0 END) AS status_4xx,
+        SUM(CASE WHEN status >= 500 AND status < 600 THEN 1 ELSE 0 END) AS status_5xx,
+        SUM(CASE WHEN latency_ms < 50 THEN 1 ELSE 0 END) AS latency_under_50,
+        SUM(CASE WHEN latency_ms >= 50 AND latency_ms < 100 THEN 1 ELSE 0 END) AS latency_from_50,
+        SUM(CASE WHEN latency_ms >= 100 AND latency_ms < 250 THEN 1 ELSE 0 END) AS latency_from_100,
+        SUM(CASE WHEN latency_ms >= 250 AND latency_ms < 500 THEN 1 ELSE 0 END) AS latency_from_250,
+        SUM(CASE WHEN latency_ms >= 500 AND latency_ms < 1000 THEN 1 ELSE 0 END) AS latency_from_500,
+        SUM(CASE WHEN latency_ms >= 1000 AND latency_ms < 2500 THEN 1 ELSE 0 END) AS latency_from_1000,
+        SUM(CASE WHEN latency_ms >= 2500 THEN 1 ELSE 0 END) AS latency_from_2500
       FROM request_events
       WHERE created_at >= ${since} AND created_at <= ${until} ${siteFilter} ${pathFilter}
       GROUP BY ${bucketExpression}
       ORDER BY bucket ASC
-		`) as Array<{
-			bucket: number | string;
-			requests: number | string;
-			unique_ips: number | string;
-			blocked: number | string;
-			errors: number | string;
-			average_latency: number | string;
-		}>;
+		`) as Array<
+			{
+				bucket: number | string;
+				requests: number | string;
+				unique_ips: number | string;
+				blocked: number | string;
+				errors: number | string;
+				average_latency: number | string;
+			} & Record<StatusClassColumn | LatencyBandColumn, number | string>
+		>;
 		const decisions = (await db`
       SELECT decision, COUNT(*) AS count
       FROM request_events
@@ -2884,6 +3064,38 @@ export const repository = {
 				since,
 				until,
 				bucketMs,
+			),
+			statuses: fillMetricPoints(
+				rows.map((row) => {
+					const classes = {
+						status2xx: toNumber(row.status_2xx),
+						status3xx: toNumber(row.status_3xx),
+						status4xx: toNumber(row.status_4xx),
+						status5xx: toNumber(row.status_5xx),
+					};
+					const classified = classes.status2xx + classes.status3xx + classes.status4xx + classes.status5xx;
+					return { bucket: toNumber(row.bucket), ...classes, statusOther: Math.max(0, toNumber(row.requests) - classified) };
+				}),
+				since,
+				until,
+				bucketMs,
+				(bucket) => ({ bucket, status2xx: 0, status3xx: 0, status4xx: 0, status5xx: 0, statusOther: 0 }),
+			),
+			latencyBands: fillMetricPoints(
+				rows.map((row) => ({
+					bucket: toNumber(row.bucket),
+					under50: toNumber(row.latency_under_50),
+					from50: toNumber(row.latency_from_50),
+					from100: toNumber(row.latency_from_100),
+					from250: toNumber(row.latency_from_250),
+					from500: toNumber(row.latency_from_500),
+					from1000: toNumber(row.latency_from_1000),
+					from2500: toNumber(row.latency_from_2500),
+				})),
+				since,
+				until,
+				bucketMs,
+				(bucket) => ({ bucket, under50: 0, from50: 0, from100: 0, from250: 0, from500: 0, from1000: 0, from2500: 0 }),
 			),
 			decisions: decisions.map((row) => ({ decision: row.decision, count: toNumber(row.count) })),
 			methods: methods.map((row) => ({ method: row.method, count: toNumber(row.count) })),
@@ -3559,66 +3771,104 @@ export const repository = {
 	async overview(siteId: string | string[] | undefined, since: number, until: number): Promise<Record<string, number>> {
 		const now = Date.now();
 		const sessionSiteFilter = siteScopeFilter(siteId);
-		const eventSiteFilter = siteScopeFilter(siteId);
-		const ruleSiteFilter = siteScopeFilter(siteId);
-		const flowSiteFilter = siteScopeFilter(siteId);
-		const [sessions] =
-			(await db`SELECT COUNT(*) AS count FROM access_sessions WHERE revoked_at IS NULL AND expires_at > ${now} ${sessionSiteFilter}`) as Array<{
-				count: number | string;
-			}>;
-		const [eventStats] = (await db`
-      SELECT
-        COUNT(*) AS requests,
-		SUM(CASE WHEN decision IN ('blocked','route-blocked','bot-blocked','managed-protection-blocked','websocket-policy-denied','rate-limited','request-limited') THEN 1 ELSE 0 END) AS blocked,
-        SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END) AS errors,
-		SUM(CASE WHEN cache_status='hit' THEN 1 ELSE 0 END) AS cache_hits,
-		SUM(CASE WHEN cache_status='miss' THEN 1 ELSE 0 END) AS cache_misses,
-        COUNT(DISTINCT ip) AS unique_ips,
-        COALESCE(AVG(latency_ms),0) AS average_latency
-      FROM request_events
-      WHERE created_at >= ${since} AND created_at <= ${until} ${eventSiteFilter}
-    `) as Array<{
-			requests: number | string;
-			blocked: number | string;
-			errors: number | string;
-			cache_hits: number | string;
-			cache_misses: number | string;
-			unique_ips: number | string;
-			average_latency: number | string;
-		}>;
-		const [challenges] =
-			(await db`SELECT COUNT(*) AS count FROM challenge_flows WHERE created_at >= ${since} AND created_at <= ${until} ${flowSiteFilter}`) as Array<{
-				count: number | string;
-			}>;
-		const [ipRules] = (await db`SELECT COUNT(*) AS count FROM ip_rules WHERE (expires_at IS NULL OR expires_at > ${now}) ${ruleSiteFilter}`) as Array<{
-			count: number | string;
-		}>;
-		const [countryRules] =
-			(await db`SELECT COUNT(*) AS count FROM country_rules WHERE (expires_at IS NULL OR expires_at > ${now}) ${ruleSiteFilter}`) as Array<{
-				count: number | string;
-			}>;
-		const [asnRules] = (await db`SELECT COUNT(*) AS count FROM asn_rules WHERE (expires_at IS NULL OR expires_at > ${now}) ${ruleSiteFilter}`) as Array<{
-			count: number | string;
-		}>;
-		const requests = toNumber(eventStats?.requests);
-		const errors = toNumber(eventStats?.errors);
-		const cacheHits = toNumber(eventStats?.cache_hits);
-		const cacheMisses = toNumber(eventStats?.cache_misses);
+		const ipRuleSiteFilter = siteScopeFilter(siteId);
+		const countryRuleSiteFilter = siteScopeFilter(siteId);
+		const asnRuleSiteFilter = siteScopeFilter(siteId);
+		type CountRow = { count: number | string };
+		const [sessionRows, totals, ipRuleRows, countryRuleRows, asnRuleRows] = await Promise.all([
+			db`SELECT COUNT(*) AS count FROM access_sessions WHERE revoked_at IS NULL AND expires_at > ${now} ${sessionSiteFilter}` as Promise<CountRow[]>,
+			overviewTotals(siteId, since, until),
+			db`SELECT COUNT(*) AS count FROM ip_rules WHERE (expires_at IS NULL OR expires_at > ${now}) ${ipRuleSiteFilter}` as Promise<CountRow[]>,
+			db`SELECT COUNT(*) AS count FROM country_rules WHERE (expires_at IS NULL OR expires_at > ${now}) ${countryRuleSiteFilter}` as Promise<CountRow[]>,
+			db`SELECT COUNT(*) AS count FROM asn_rules WHERE (expires_at IS NULL OR expires_at > ${now}) ${asnRuleSiteFilter}` as Promise<CountRow[]>,
+		]);
+		const [sessions] = sessionRows;
+		const [ipRules] = ipRuleRows;
+		const [countryRules] = countryRuleRows;
+		const [asnRules] = asnRuleRows;
+		const { requests, errors, cacheHits, cacheMisses } = totals;
 		return {
 			activeSessions: toNumber(sessions?.count),
 			activeRules: toNumber(ipRules?.count) + toNumber(countryRules?.count) + toNumber(asnRules?.count),
 			cacheHitRatio: cacheHits + cacheMisses > 0 ? cacheHits / (cacheHits + cacheMisses) : 0,
-			blocked24h: toNumber(eventStats?.blocked),
+			blocked24h: totals.blocked,
 			requests24h: requests,
-			challenges24h: toNumber(challenges?.count),
+			challenges24h: totals.challenges,
 			errors24h: errors,
-			uniqueIps24h: toNumber(eventStats?.unique_ips),
-			averageLatency24h: Math.round(toNumber(eventStats?.average_latency)),
+			uniqueIps24h: totals.uniqueIps,
+			averageLatency24h: Math.round(totals.averageLatency),
 			errorRate24h: requests > 0 ? Math.round((errors / requests) * 10_000) / 100 : 0,
 			rangeFrom: since,
 			rangeTo: until,
 			rangeDurationMs: Math.max(0, until - since),
 		};
+	},
+	async overviewTotals(siteId: string | string[] | undefined, since: number, until: number): Promise<OverviewTotals> {
+		return overviewTotals(siteId, since, until);
+	},
+	async overviewTrend(siteId: string | string[] | undefined, since: number, until: number, bucketMs: number): Promise<OverviewTrendPoint[]> {
+		const eventSiteFilter = siteScopeFilter(siteId);
+		const flowSiteFilter = siteScopeFilter(siteId);
+		const eventBucket = metricBucketExpression("created_at", bucketMs);
+		const flowBucket = metricBucketExpression("created_at", bucketMs);
+		const blockedDecisions = db.unsafe(BLOCKED_DECISIONS_SQL);
+		const rows = (await db`
+      SELECT ${eventBucket} * ${bucketMs} AS bucket,
+        COUNT(*) AS requests,
+        COUNT(DISTINCT ip) AS unique_ips,
+        SUM(CASE WHEN decision IN (${blockedDecisions}) THEN 1 ELSE 0 END) AS blocked,
+        SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END) AS errors,
+        SUM(CASE WHEN cache_status='hit' THEN 1 ELSE 0 END) AS cache_hits,
+        SUM(CASE WHEN cache_status='miss' THEN 1 ELSE 0 END) AS cache_misses,
+        AVG(latency_ms) AS average_latency
+      FROM request_events
+      WHERE created_at >= ${since} AND created_at <= ${until} ${eventSiteFilter}
+      GROUP BY ${eventBucket}
+      ORDER BY bucket ASC
+    `) as Array<{
+			bucket: number | string;
+			requests: number | string;
+			unique_ips: number | string;
+			blocked: number | string;
+			errors: number | string;
+			cache_hits: number | string;
+			cache_misses: number | string;
+			average_latency: number | string | null;
+		}>;
+		const flows = (await db`
+      SELECT ${flowBucket} * ${bucketMs} AS bucket, COUNT(*) AS challenges
+      FROM challenge_flows
+      WHERE created_at >= ${since} AND created_at <= ${until} ${flowSiteFilter}
+      GROUP BY ${flowBucket}
+      ORDER BY bucket ASC
+    `) as Array<{ bucket: number | string; challenges: number | string }>;
+		const points = emptyMetricPoints(since, until, bucketMs, (bucket): OverviewTrendPoint => ({
+			bucket,
+			requests: 0,
+			uniqueIps: 0,
+			blocked: 0,
+			errors: 0,
+			averageLatency: null,
+			cacheHitRatio: null,
+			challenges: 0,
+		}));
+		const byBucket = new Map(points.map((point) => [point.bucket, point]));
+		for (const row of rows) {
+			const point = byBucket.get(toNumber(row.bucket));
+			if (!point) continue;
+			const lookups = toNumber(row.cache_hits) + toNumber(row.cache_misses);
+			point.requests = toNumber(row.requests);
+			point.uniqueIps = toNumber(row.unique_ips);
+			point.blocked = toNumber(row.blocked);
+			point.errors = toNumber(row.errors);
+			point.averageLatency = row.average_latency === null ? null : Math.round(toNumber(row.average_latency));
+			point.cacheHitRatio = lookups > 0 ? toNumber(row.cache_hits) / lookups : null;
+		}
+		for (const row of flows) {
+			const point = byBucket.get(toNumber(row.bucket));
+			if (point) point.challenges = toNumber(row.challenges);
+		}
+		return points;
 	},
 	async tabGeoMetrics(
 		siteScope: string | string[] | undefined,

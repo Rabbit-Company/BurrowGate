@@ -1,0 +1,154 @@
+.log-settings-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 18px;
+}
+
+.log-settings-grid > label:not(.checkbox-field) {
+	display: grid;
+	align-content: start;
+	gap: 7px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.log-settings-grid .checkbox-field {
+	display: flex;
+	gap: 10px;
+	align-self: start;
+	margin-top: 24px;
+}
+
+.log-settings-grid .checkbox-field > input {
+	margin-top: 3px;
+}
+
+.log-settings-grid .checkbox-field > span {
+	display: grid;
+	gap: 6px;
+}
+
+.log-settings-card > .notice {
+	margin: 0 20px 20px;
+}
+
+.log-settings-grid small {
+	line-height: 1.45;
+}
+
+.logs-table {
+	min-width: 920px;
+}
+
+.log-time-cell {
+	white-space: nowrap;
+}
+
+.log-level-badge {
+	min-width: 66px;
+	justify-content: center;
+	text-align: center;
+	text-transform: uppercase;
+}
+
+.log-level-error {
+	background: var(--bad-soft);
+	border-color: var(--bad-solid);
+	color: var(--bad-solid);
+}
+
+.log-level-warn {
+	background: var(--warn-soft);
+	border-color: var(--warn-solid);
+	color: var(--warn-solid);
+}
+
+.log-level-audit {
+	background: var(--accent-soft);
+	border-color: var(--accent-border);
+	color: var(--accent);
+}
+
+.log-level-info {
+	background: var(--info-soft);
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.log-level-http {
+	background: var(--ok-soft);
+	border-color: var(--ok-solid);
+	color: var(--ok-solid);
+}
+
+.log-level-debug {
+	background: var(--surface-3);
+	border-color: var(--border-strong);
+	color: var(--muted);
+}
+
+.log-level-verbose {
+	background: var(--border);
+	border-color: var(--border-strong);
+	color: var(--text-2);
+}
+
+.log-level-silly {
+	background: var(--surface-3);
+	border-color: var(--border-strong);
+	color: var(--muted);
+}
+
+.log-message-cell {
+	width: 42%;
+	min-width: 280px;
+	max-width: 620px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	cursor: help;
+}
+
+.log-metadata-cell {
+	min-width: 240px;
+	max-width: 520px;
+}
+
+.log-metadata-cell pre {
+	max-height: 150px;
+	margin: 0;
+	overflow: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: 11px;
+	color: var(--muted);
+}
+
+.log-level-dot {
+	display: inline-block;
+	width: 9px;
+	height: 9px;
+	margin-right: 7px;
+	border-radius: 999px;
+}
+
+@media (max-width: 1180px) {
+	.log-settings-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 620px) {
+	.log-settings-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.log-settings-grid .checkbox-field {
+		margin-top: 0;
+	}
+}
+
+.log-settings-grid .checkbox-field > span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
