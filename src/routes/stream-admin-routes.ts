@@ -318,11 +318,6 @@ export function registerStreamAdminRoutes(app: Web<any>): void {
 		(await getAdminSession(ctx.req)) ? htmlResponse(streamsAdminPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
 	);
 
-	app.get(
-		"/_burrowgate/static/streams-admin.js",
-		() => new Response(Bun.file("public/streams-admin.js"), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } }),
-	);
-
 	app.get("/_burrowgate/api/admin/streams", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded instanceof Response) return guarded;

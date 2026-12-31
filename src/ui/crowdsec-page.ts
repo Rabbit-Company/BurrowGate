@@ -1,21 +1,19 @@
-import { APP_VERSION, dashboardSwitchNav, escapeHtml, page, tablerIcon } from "./layout.ts";
+import { dashboardPage } from "./dashboard-shell.ts";
+import { help } from "./fragments/help.ts";
 
 export function crowdSecPage(): string {
-	return page(
-		"CrowdSec",
-		`<main class="shell dashboard-shell">
-<header class="row between responsive dashboard-header">
-  <div><div class="brand"><span class="mark"></span> BurrowGate<span class="version-tag">v${escapeHtml(APP_VERSION)}</span></div>${dashboardSwitchNav("crowdsec")}<p class="muted header-subtitle">Enforce decisions from a CrowdSec Local API on every request</p></div>
-  <div class="dashboard-controls"><div class="row dashboard-actions"><button id="refreshDashboard" class="button secondary icon-button" type="button" aria-label="Refresh" title="Refresh">${tablerIcon("refresh")}</button><button id="logout" class="button secondary icon-button" type="button" aria-label="Log out" title="Log out">${tablerIcon("logout")}</button></div></div>
-</header>
-
+	return dashboardPage({
+		active: "crowdsec",
+		title: "CrowdSec",
+		subtitle: `Enforce decisions from a CrowdSec Local API on every request`,
+		content: `
 <section class="card firewall-section">
   <div class="pad section-heading">
     <div><h2>Decisions loaded</h2><p class="muted">Pulled from the Local API and held in this node's memory. Each node in a cluster polls independently, so these counters are for this node only.</p></div>
     <div id="decisionTotal" class="stat-value">-</div>
   </div>
   <div class="pad pad-topless">
-    <div class="table-wrap"><table class="table"><thead><tr><th>Scope</th><th>Loaded</th><th>Remediation</th><th>Loaded</th></tr></thead><tbody id="decisionBreakdown"><tr><td colspan="4" class="empty-cell">Nothing loaded yet.</td></tr></tbody></table></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Scope</th><th>Loaded</th><th>Remediation${help("What CrowdSec asks for when a decision matches, for example a ban or a captcha.")}</th><th>Loaded</th></tr></thead><tbody id="decisionBreakdown"><tr><td colspan="4" class="empty-cell"><strong>Nothing loaded yet</strong>Decisions appear here once the Local API connection is enabled and polled.</td></tr></tbody></table></div>
     <p id="decisionOrigins" class="muted"></p>
     <p id="decisionTruncated" class="muted hidden"></p>
   </div>
@@ -51,7 +49,6 @@ export function crowdSecPage(): string {
       <label><span>Alert after (minutes)</span><input id="alertAfterMinutes" class="input" type="number" min="0" max="1440"><small class="muted">Send a notification when the Local API has been unreachable this long. 0 disables it.</small></label>
     </div>
 
-    <p id="testResult" class="notice muted hidden connection-result"></p>
 
     <div class="row site-form-actions connection-actions">
       <button id="testConnection" class="button secondary" type="button">Test connection</button>
@@ -71,7 +68,6 @@ export function crowdSecPage(): string {
       <label><span>Max inspected body (bytes)</span><input id="appsecMaxBodyBytes" class="input" type="number" min="0" max="10485760"><small class="muted">Larger bodies are inspected on their headers and URI only, rather than being buffered into memory.</small></label>
       <label class="check-row"><input id="appsecFailOpen" type="checkbox" checked><span><strong>Allow requests when AppSec is unavailable</strong><small class="muted">Unchecked means a request that cannot be inspected is refused with 503, which takes the site down with the WAF.</small></span></label>
     </div>
-    <p id="appsecTestResult" class="notice muted hidden connection-result"></p>
     <div class="row site-form-actions connection-actions">
       <button id="appsecTest" class="button secondary" type="button">Test AppSec</button>
       <button id="appsecSave" class="button" type="button">Save</button>
@@ -90,7 +86,7 @@ export function crowdSecPage(): string {
     <div id="lookupResult" class="muted">-</div>
   </div>
 </section>
-
-<div id="toast" class="toast hidden" role="status"></div></main><script type="module" src="/_burrowgate/static/crowdsec-admin.js"></script><script src="/_burrowgate/static/update-check.js"></script>`,
-	);
+`,
+		module: "crowdsec-admin.js",
+	});
 }

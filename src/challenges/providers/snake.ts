@@ -43,8 +43,8 @@ const MIN_ELAPSED_RATIO = 0.85;
 const MIN_TICK_RATIO = 0.5;
 const DEFAULT_BACKGROUND_COLOR = "#0b1220";
 const DEFAULT_APPLE_COLOR = "#22d3ee";
-const DEFAULT_SNAKE_COLOR = "#7c3aed";
-const DEFAULT_SNAKE_HEAD_COLOR = "#a78bfa";
+const DEFAULT_SNAKE_COLOR = "#2563eb";
+const DEFAULT_SNAKE_HEAD_COLOR = "#60a5fa";
 
 function gridSize(config: Record<string, unknown>): number {
 	const value = Number(config.gridSize);

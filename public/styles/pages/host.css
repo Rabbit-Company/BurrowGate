@@ -1,0 +1,89 @@
+.host-section-heading {
+	margin: 0 2px 12px;
+}
+
+.host-section-heading h2 {
+	margin: 0;
+}
+
+.live-indicator {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--ok);
+}
+
+.live-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	background: var(--ok-solid);
+	box-shadow: 0 0 0 color-mix(in srgb, var(--ok-solid) 60%, transparent);
+	animation: live-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+	0% {
+		box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok-solid) 55%, transparent);
+	}
+	70% {
+		box-shadow: 0 0 0 7px color-mix(in srgb, var(--ok-solid) 0%, transparent);
+	}
+	100% {
+		box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok-solid) 0%, transparent);
+	}
+}
+
+.host-stats {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.host-meter[data-accent="cpu"] {
+	--host-meter-accent: var(--chart-requests);
+}
+
+.host-meter[data-accent="memory"] {
+	--host-meter-accent: var(--chart-latency);
+}
+
+.host-meter[data-accent="disk"] {
+	--host-meter-accent: var(--chart-series-6);
+}
+
+.host-meter[data-accent="download"] {
+	--host-meter-accent: var(--chart-series-5);
+}
+
+.host-meter[data-accent="upload"] {
+	--host-meter-accent: var(--chart-series-7);
+}
+
+.host-meter[data-accent="latency"] {
+	--host-meter-accent: var(--chart-blocked);
+}
+
+.host-meter-track {
+	margin-top: 12px;
+	height: 6px;
+}
+
+.host-meter-track div {
+	background: var(--host-meter-accent);
+	transition: width 0.4s ease;
+}
+
+@media (max-width: 900px) {
+	.host-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 560px) {
+	.host-stats {
+		grid-template-columns: 1fr;
+	}
+}

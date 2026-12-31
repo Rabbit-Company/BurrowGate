@@ -1,3 +1,6 @@
+import { withBusyButton } from "./ui/busy.js";
+import { showToast } from "./ui/toast.js";
+import { confirmAction } from "./ui/confirm.js";
 const ADMIN_API = "/_burrowgate/api/admin/dns-providers";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const byId = (id) => document.getElementById(id);
@@ -14,14 +17,6 @@ async function api(path, options = {}) {
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error ?? "Request failed");
 	return data;
-}
-
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
 }
 
 function openModal(name) {
@@ -51,7 +46,7 @@ function renderProviders() {
       </tr>`,
 				)
 				.join("")
-		: '<tr><td colspan="4" class="empty-cell">No DNS providers configured yet.</td></tr>';
+		: '<tr><td colspan="4" class="empty-cell"><strong>No DNS providers yet</strong>Add one to issue certificates with DNS-01 when port 80 on a site is not reachable.</td></tr>';
 	byId("providerRows")
 		.querySelectorAll("[data-edit]")
 		.forEach((button) => button.addEventListener("click", () => openProviderForm(providers.find((provider) => provider.id === button.dataset.edit))));
@@ -70,7 +65,7 @@ async function loadProviders() {
 }
 
 async function deleteProvider(id) {
-	if (!confirm("Delete this DNS provider? Sites still using it for DNS-01 must be switched off it first.")) return;
+	if (!(await confirmAction("Delete this DNS provider? Sites still using it for DNS-01 must be switched off it first."))) return;
 	try {
 		await api(`/${encodeURIComponent(id)}`, { method: "DELETE" });
 		await loadProviders();
@@ -81,7 +76,6 @@ async function deleteProvider(id) {
 }
 
 function openProviderForm(provider) {
-	byId("providerTestResult").classList.add("hidden");
 	byId("providerId").value = provider?.id ?? "";
 	byId("providerDialogTitle").textContent = provider ? "Edit DNS provider" : "Add DNS provider";
 	byId("providerName").value = provider?.name ?? "";
@@ -131,22 +125,18 @@ async function saveProvider() {
 
 async function testProviderConnection() {
 	const id = byId("providerId").value;
-	const result = byId("providerTestResult");
 	if (!id) {
-		result.textContent = "Save the provider first, then test the connection.";
-		result.classList.remove("hidden");
+		showToast("Save the provider first, then test the connection.", "warn");
 		return;
 	}
-	result.textContent = "Testing...";
-	result.classList.remove("hidden");
-	try {
-		const outcome = await api(`/${encodeURIComponent(id)}/test`, { method: "POST" });
-		result.textContent = outcome.message;
-		result.className = outcome.ok ? "muted" : "muted error-text";
-	} catch (error) {
-		result.textContent = error.message;
-		result.className = "muted error-text";
-	}
+	await withBusyButton(byId("providerTest"), async () => {
+		try {
+			const outcome = await api(`/${encodeURIComponent(id)}/test`, { method: "POST" });
+			showToast(outcome.message, outcome.ok ? "ok" : "bad");
+		} catch (error) {
+			showToast(error.message, "bad");
+		}
+	});
 }
 
 byId("providerAdd").addEventListener("click", () => openProviderForm(null));

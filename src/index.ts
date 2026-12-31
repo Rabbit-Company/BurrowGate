@@ -9,6 +9,7 @@ import { repository } from "./db/repository.ts";
 import { registerAdminRoutes } from "./routes/admin-routes.ts";
 import { registerAcmeRoutes } from "./routes/acme-routes.ts";
 import { registerChallengeRoutes } from "./routes/challenge-routes.ts";
+import { registerDashboardAssetRoutes } from "./routes/dashboard-asset-routes.ts";
 import { registerAccessRoutes } from "./routes/access-routes.ts";
 import { createFlow } from "./services/challenge-service.ts";
 import { recordEvent, refererFields } from "./services/event-service.ts";
@@ -191,13 +192,7 @@ function isDashboardRequest(request: Request): boolean {
 		path.startsWith("/_burrowgate/api/v1/") ||
 		path === "/_burrowgate/api/admin" ||
 		path.startsWith("/_burrowgate/api/admin/") ||
-		[
-			"/_burrowgate/static/admin.js",
-			"/_burrowgate/static/streams-admin.js",
-			"/_burrowgate/static/log-admin.js",
-			"/_burrowgate/static/chart.umd.js",
-			"/_burrowgate/static/world.svg",
-		].includes(path)
+		["/_burrowgate/static/log-admin.js", "/_burrowgate/static/world.svg"].includes(path)
 	);
 }
 
@@ -222,6 +217,7 @@ app.use(
 		excludePaths: [
 			"/_burrowgate/static/favicon.svg",
 			"/_burrowgate/static/burrowgate.css",
+			"/_burrowgate/static/dashboard.css",
 			"/_burrowgate/static/pow-worker.js",
 			"/_burrowgate/static/world.svg",
 			/^\/_burrowgate\/api\/admin\/logs(?:\/|$)/,
@@ -273,6 +269,7 @@ app.onError((error, ctx) => {
 	return jsonResponse({ error: "BurrowGate internal error" }, 500);
 });
 
+registerDashboardAssetRoutes(app);
 registerAcmeRoutes(app);
 registerChallengeRoutes(app);
 registerAccessRoutes(app);

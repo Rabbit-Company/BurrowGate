@@ -28,14 +28,6 @@ export function registerDnsAdminRoutes(app: Web<any>): void {
 		(await getAdminSession(ctx.req)) ? htmlResponse(dnsProvidersPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
 	);
 
-	app.get(
-		"/_burrowgate/static/dns-providers-admin.js",
-		() =>
-			new Response(Bun.file("public/dns-providers-admin.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
 	app.get("/_burrowgate/api/admin/dns-providers", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded instanceof Response) return guarded;

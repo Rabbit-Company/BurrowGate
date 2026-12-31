@@ -1,3 +1,6 @@
+import { formatDateTime } from "./ui/date-format.js";
+import { showToast } from "./ui/toast.js";
+import { confirmAction } from "./ui/confirm.js";
 const ADMIN_API = "/_burrowgate/api/admin/site-migrations";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const byId = (id) => document.getElementById(id);
@@ -17,14 +20,6 @@ async function api(path, options = {}) {
 }
 
 const postJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 5_000);
-}
 
 function openModal(name) {
 	byId(`modal-${name}`).classList.remove("hidden");
@@ -49,7 +44,7 @@ async function withButton(button, task) {
 	}
 }
 
-const formatTime = (value) => (value ? new Date(Number(value)).toLocaleString() : "-");
+const formatTime = (value) => (value ? formatDateTime(value) : "-");
 const formatBytes = (value) => (value >= 1_048_576 ? `${(value / 1_048_576).toFixed(1)} MiB` : `${Math.max(1, Math.round(value / 1024))} KiB`);
 
 function confirmation(prefix) {
@@ -77,7 +72,7 @@ function renderRequests() {
       </tr>`,
 				)
 				.join("")
-		: '<tr><td colspan="5" class="empty-cell">No migration codes.</td></tr>';
+		: '<tr><td colspan="5" class="empty-cell"><strong>No migration codes</strong>Create one here, then enter it on the BurrowGate that sends the sites.</td></tr>';
 	byId("requestRows")
 		.querySelectorAll("[data-revoke]")
 		.forEach((button) =>
@@ -128,7 +123,9 @@ function renderOffer(offer) {
 }
 
 function renderOffers() {
-	byId("offerList").innerHTML = state.offers.length ? state.offers.map(renderOffer).join("") : '<p class="muted">Nothing has arrived.</p>';
+	byId("offerList").innerHTML = state.offers.length
+		? state.offers.map(renderOffer).join("")
+		: '<p class="empty-block"><strong>Nothing has arrived</strong>Sites sent from another BurrowGate appear here for review.</p>';
 	byId("offerList")
 		.querySelectorAll("[data-accept]")
 		.forEach((button) =>
@@ -144,7 +141,7 @@ function renderOffers() {
 		.forEach((button) =>
 			button.addEventListener("click", () =>
 				withButton(button, async () => {
-					if (!confirm("Reject these sites? What arrived is deleted, and the other BurrowGate has to send them again with a new code.")) return;
+					if (!(await confirmAction("Reject these sites? What arrived is deleted, and the other BurrowGate has to send them again with a new code."))) return;
 					await api(`/offers/${encodeURIComponent(button.dataset.reject)}/reject`, { method: "POST" });
 					showToast("Rejected.");
 					await load();

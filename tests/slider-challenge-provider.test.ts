@@ -67,7 +67,7 @@ describe("sliderProvider", () => {
 	test("validateConfig rejects an invalid piece shape or a malformed hex color", () => {
 		expect(() => sliderProvider.validateConfig?.({ trackWidth: 300, pieceSize: 40, pieceShape: "triangle" })).toThrow();
 		expect(() => sliderProvider.validateConfig?.({ trackWidth: 300, pieceSize: 40, pieceColor: "not-a-color" })).toThrow();
-		expect(() => sliderProvider.validateConfig?.({ trackWidth: 300, pieceSize: 40, pieceColor: "#7c3aed" })).not.toThrow();
+		expect(() => sliderProvider.validateConfig?.({ trackWidth: 300, pieceSize: 40, pieceColor: "#2563eb" })).not.toThrow();
 		expect(() => sliderProvider.validateConfig?.({ trackWidth: 300, pieceSize: 40, pieceShape: "square" })).not.toThrow();
 	});
 
@@ -82,7 +82,7 @@ describe("sliderProvider", () => {
 		expect(material.publicData.pieceSize).toBe(40);
 		expect(material.publicData.tolerancePx).toBe(6);
 		expect(material.publicData.pieceShape).toBe("circle");
-		expect(material.publicData.pieceColor).toBe("#7c3aed");
+		expect(material.publicData.pieceColor).toBe("#2563eb");
 		expect(material.publicData.targetColor).toBe("#22d3ee");
 		expect(material.publicData.trackColor).toBe("#94a3b8");
 		expect(material.publicData.backgroundColor).toBe("#0b1220");

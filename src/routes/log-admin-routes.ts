@@ -27,11 +27,6 @@ export function registerLogAdminRoutes(app: Web<any>): void {
 		(await getAdminSession(ctx.req)) ? htmlResponse(logPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
 	);
 
-	app.get(
-		"/_burrowgate/static/log-admin.js",
-		() => new Response(Bun.file("public/log-admin.js"), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } }),
-	);
-
 	app.get("/_burrowgate/api/admin/logs/settings", async (ctx) => {
 		const user = await authenticated(ctx.req);
 		if (user instanceof Response) return user;

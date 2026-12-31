@@ -39,14 +39,6 @@ export function registerHaClusterAdminRoutes(app: Web<any>): void {
 		(await getAdminSession(ctx.req)) ? htmlResponse(haClusterPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
 	);
 
-	app.get(
-		"/_burrowgate/static/ha-cluster-admin.js",
-		() =>
-			new Response(Bun.file("public/ha-cluster-admin.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
 	app.get("/_burrowgate/api/admin/ha/status", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded instanceof Response) return guarded;

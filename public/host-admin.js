@@ -1,3 +1,6 @@
+import { showToast } from "./ui/toast.js";
+import { axisTimeLabel, renderBreakdown, renderChart } from "./charts/chart.js";
+
 const ADMIN_API = "/_burrowgate/api/admin";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
 const DATE_TIME_FORMAT_STORAGE_KEY = "burrowgate.admin.date-time-format";
@@ -108,14 +111,6 @@ function formatTime(value = Date.now()) {
 	return `${twoDigits(date.getHours())}:${minutes}:${seconds}`;
 }
 
-function showToast(message, kind = "ok") {
-	const toast = byId("toast");
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
-}
-
 function markUpdated(prefix = "Updated") {
 	byId("lastUpdated").textContent = `${prefix} ${formatTime()}`;
 }
@@ -206,40 +201,6 @@ async function runWithButton(button, task) {
 	}
 }
 
-function chartTheme() {
-	const styles = getComputedStyle(document.documentElement);
-	const value = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
-	return {
-		grid: value("--chart-grid", "#273244"),
-		text: value("--chart-text", "#94a3b8"),
-		palette: [
-			value("--chart-requests", "#8b5cf6"),
-			value("--chart-latency", "#22d3ee"),
-			value("--chart-blocked", "#f97316"),
-			value("--chart-series-5", "#22c55e"),
-			value("--chart-series-6", "#eab308"),
-			value("--chart-series-7", "#ec4899"),
-			value("--chart-errors", "#f43f5e"),
-			value("--chart-series-8", "#64748b"),
-		],
-	};
-}
-
-function metricLabel(bucket, rangeDurationMs, detailed = false) {
-	const date = new Date(Number(bucket));
-	if (detailed) return formatDate(date);
-	if (Number(rangeDurationMs) >= 24 * 3_600_000) {
-		return date.toLocaleString([], {
-			month: "short",
-			day: "numeric",
-			hour: "2-digit",
-			minute: "2-digit",
-			hour12: dateTimeFormat === "browser" ? undefined : dateTimeFormat === "mdy-12",
-		});
-	}
-	return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: dateTimeFormat === "browser" ? undefined : dateTimeFormat === "mdy-12" });
-}
-
 function metricValueFormatter(format) {
 	if (format === "duration") return (value) => formatDuration(Number(value));
 	if (format === "bytes") return (value) => formatBytes(Number(value));
@@ -248,246 +209,8 @@ function metricValueFormatter(format) {
 	return (value) => formatNumber(Math.round(Number(value)));
 }
 
-function chartColor(key, index, theme) {
-	const semantic = { min: 3, avg: 0, max: 6, timeoutPct: 6 };
-	return theme.palette[semantic[key] ?? index % theme.palette.length];
-}
-
-function lineDataset(definition, index, points, theme) {
-	const color = chartColor(definition.key, index, theme);
-	return {
-		label: definition.label,
-		data: points.map((point) => Number(point[definition.key] ?? 0)),
-		borderColor: color,
-		backgroundColor: color,
-		pointBackgroundColor: color,
-		pointBorderColor: color,
-		borderWidth: 2,
-		pointRadius: 0,
-		pointHoverRadius: 4,
-		pointHitRadius: 16,
-		tension: 0.25,
-		fill: false,
-	};
-}
-
-function chartOptions(definition, formatter) {
-	const theme = chartTheme();
-	const showLegend = definition.datasets.length > 1;
-	return {
-		responsive: true,
-		maintainAspectRatio: false,
-		resizeDelay: 150,
-		animation: false,
-		normalized: true,
-		interaction: { mode: "index", intersect: false },
-		plugins: {
-			legend: {
-				display: showLegend,
-				position: "bottom",
-				labels: { color: theme.text, usePointStyle: true, pointStyle: "line", boxWidth: 18, boxHeight: 3, padding: 18 },
-			},
-			tooltip: {
-				enabled: true,
-				mode: "index",
-				intersect: false,
-				callbacks: {
-					title(items) {
-						const item = items[0];
-						const point = definition.data[item.dataIndex];
-						return point?.bucket !== undefined
-							? metricLabel(point.bucket, Number(activeMetrics?.rangeDurationMs ?? selectedRangeTo - selectedRangeFrom), true)
-							: "";
-					},
-					label(context) {
-						return `${context.dataset.label}: ${formatter(context.parsed.y)}`;
-					},
-				},
-			},
-		},
-		scales: {
-			x: {
-				grid: { display: false },
-				border: { color: theme.grid },
-				ticks: {
-					color: theme.text,
-					autoSkip: true,
-					maxRotation: 0,
-					minRotation: 0,
-					maxTicksLimit: Number(activeMetrics?.rangeDurationMs ?? selectedRangeTo - selectedRangeFrom) <= 3_600_000 ? 6 : 8,
-				},
-			},
-			y: {
-				beginAtZero: true,
-				grid: { color: theme.grid },
-				border: { display: false },
-				ticks: {
-					color: theme.text,
-					precision: definition.valueFormat === "number" ? 0 : undefined,
-					callback(value) {
-						return formatter(value);
-					},
-				},
-			},
-		},
-	};
-}
-
-function normalizeChartDefinition(definition) {
-	const normalized = { ...definition, datasets: [...(definition.datasets ?? [])], data: (definition.data ?? []).map((point) => ({ ...point })) };
-	if (normalized.datasets.length === 0) normalized.datasets.push({ key: "value", label: "No data" });
-	if (normalized.data.length === 0) {
-		const bucketMs = Number(activeMetrics?.bucketMs ?? 60_000);
-		const bucketCount = Math.max(1, Number(activeMetrics?.bucketCount ?? 1));
-		const endBucket = Math.floor(selectedRangeTo / bucketMs) * bucketMs;
-		normalized.data = Array.from({ length: bucketCount }, (_, index) => ({ bucket: endBucket - (bucketCount - index - 1) * bucketMs }));
-	}
-	for (const point of normalized.data) {
-		for (const dataset of normalized.datasets) {
-			if (!Number.isFinite(Number(point[dataset.key]))) point[dataset.key] = 0;
-		}
-	}
-	return normalized;
-}
-
-const dateRangeSelectionPlugin = {
-	id: "burrowgateHostDateRangeSelection",
-	afterDatasetsDraw(chart) {
-		const selection = chart.$dateRangeSelection;
-		if (!selection?.dragging) return;
-		const { ctx, chartArea } = chart;
-		const left = Math.max(chartArea.left, Math.min(selection.startX, selection.currentX));
-		const right = Math.min(chartArea.right, Math.max(selection.startX, selection.currentX));
-		ctx.save();
-		ctx.fillStyle = "rgba(139, 92, 246, 0.18)";
-		ctx.strokeStyle = "rgba(167, 139, 250, 0.9)";
-		ctx.lineWidth = 1;
-		ctx.fillRect(left, chartArea.top, Math.max(0, right - left), chartArea.bottom - chartArea.top);
-		ctx.strokeRect(left + 0.5, chartArea.top + 0.5, Math.max(0, right - left - 1), chartArea.bottom - chartArea.top - 1);
-		ctx.restore();
-	},
-};
-
-function attachDateRangeSelection(chart, definition) {
-	const canvas = chart.canvas;
-	canvas.$dateRangeCleanup?.();
-	canvas.parentElement?.classList.toggle("time-selectable", true);
-	if (definition.data.length < 2) return;
-
-	const selection = { dragging: false, startX: 0, currentX: 0, pointerId: null };
-	chart.$dateRangeSelection = selection;
-	const canvasX = (event) => {
-		const rect = canvas.getBoundingClientRect();
-		return (event.clientX - rect.left) * (chart.width / rect.width);
-	};
-	const insidePlot = (x, y) => {
-		const rect = canvas.getBoundingClientRect();
-		const scaledY = (y - rect.top) * (chart.height / rect.height);
-		return x >= chart.chartArea.left && x <= chart.chartArea.right && scaledY >= chart.chartArea.top && scaledY <= chart.chartArea.bottom;
-	};
-	const stop = () => {
-		selection.dragging = false;
-		selection.pointerId = null;
-		chart.draw();
-	};
-
-	const pointerDown = (event) => {
-		if (event.button !== 0) return;
-		const x = canvasX(event);
-		if (!insidePlot(x, event.clientY)) return;
-		selection.dragging = true;
-		selection.startX = x;
-		selection.currentX = x;
-		selection.pointerId = event.pointerId;
-		canvas.setPointerCapture?.(event.pointerId);
-		event.preventDefault();
-		chart.draw();
-	};
-	const pointerMove = (event) => {
-		if (!selection.dragging || selection.pointerId !== event.pointerId) return;
-		selection.currentX = canvasX(event);
-		event.preventDefault();
-		chart.draw();
-	};
-	const pointerUp = (event) => {
-		if (!selection.dragging || selection.pointerId !== event.pointerId) return;
-		selection.currentX = canvasX(event);
-		const distance = Math.abs(selection.currentX - selection.startX);
-		if (distance < 8) {
-			stop();
-			return;
-		}
-		const scale = chart.scales.x;
-		const left = Math.max(chart.chartArea.left, Math.min(selection.startX, selection.currentX));
-		const right = Math.min(chart.chartArea.right, Math.max(selection.startX, selection.currentX));
-		const startIndex = Math.max(0, Math.min(definition.data.length - 1, Math.floor(Number(scale.getValueForPixel(left)))));
-		const endIndex = Math.max(startIndex, Math.min(definition.data.length - 1, Math.ceil(Number(scale.getValueForPixel(right)))));
-		const bucketMs = Number(activeMetrics?.bucketMs ?? 60_000);
-		const from = Math.max(selectedRangeFrom, Number(definition.data[startIndex]?.bucket ?? selectedRangeFrom));
-		const to = Math.min(selectedRangeTo, Number(definition.data[endIndex]?.bucket ?? selectedRangeTo) + bucketMs);
-		stop();
-		if (to - from >= 60_000 && (from !== selectedRangeFrom || to !== selectedRangeTo)) {
-			void applyDateRangeValues(from, to, "Graph selection applied").catch((error) => showToast(error.message, "bad"));
-		}
-	};
-	const pointerCancel = () => stop();
-	canvas.addEventListener("pointerdown", pointerDown);
-	canvas.addEventListener("pointermove", pointerMove);
-	canvas.addEventListener("pointerup", pointerUp);
-	canvas.addEventListener("pointercancel", pointerCancel);
-	canvas.$dateRangeCleanup = () => {
-		canvas.removeEventListener("pointerdown", pointerDown);
-		canvas.removeEventListener("pointermove", pointerMove);
-		canvas.removeEventListener("pointerup", pointerUp);
-		canvas.removeEventListener("pointercancel", pointerCancel);
-	};
-}
-
-function createChart(canvasId, definition) {
-	if (!window.Chart) throw new Error("Chart.js failed to load");
-	const theme = chartTheme();
-	const formatter = metricValueFormatter(definition.valueFormat);
-	const labels = definition.data.map((point) => metricLabel(point.bucket, Number(activeMetrics?.rangeDurationMs ?? selectedRangeTo - selectedRangeFrom)));
-	const datasets = definition.datasets.map((dataset, index) => lineDataset(dataset, index, definition.data, theme));
-	const chart = new window.Chart(byId(canvasId), {
-		type: "line",
-		data: { labels, datasets },
-		options: chartOptions(definition, formatter),
-		plugins: [dateRangeSelectionPlugin],
-	});
-	attachDateRangeSelection(chart, definition);
-	return chart;
-}
-
-function summarizeChartDefinition(definition) {
-	if (!definition?.datasets?.length || !definition.data?.length) return [];
-	const useAverage = definition.valueFormat === "duration";
-	return definition.datasets.map((dataset) => {
-		const values = definition.data.map((point) => Number(point[dataset.key] ?? 0));
-		const total = values.reduce((sum, value) => sum + value, 0);
-		return { label: dataset.label, count: useAverage ? total / values.length : total };
-	});
-}
-
-function renderSummaryList(containerId, items, formatter = formatNumber) {
-	const container = byId(containerId);
-	const visibleItems = (items ?? []).filter((item) => Number(item.count) > 0);
-	if (visibleItems.length === 0) {
-		container.innerHTML = "";
-		return;
-	}
-	const max = Math.max(...visibleItems.map((item) => Number(item.count)));
-	container.innerHTML = visibleItems
-		.map((item) => {
-			const percentage = Math.max(1, (Number(item.count) / max) * 100);
-			return `<div class="breakdown-row"><div class="row between"><span>${escapeHtml(item.label)}</span><strong>${formatter(item.count)}</strong></div><div class="breakdown-track"><div style="width:${percentage}%"></div></div></div>`;
-		})
-		.join("");
-}
-
 const sectionCache = {};
 let activeMetrics = null;
-let hostChart = null;
 let chartViewSelection = "connectivity:primary";
 let chartViewRequestId = 0;
 let liveStatsRequestId = 0;
@@ -614,6 +337,16 @@ function stopLivePolling() {
 	livePollTimer = null;
 }
 
+const CHART_PALETTE = ["blue", "teal", "orange", "green", "amber", "pink", "red", "slate"];
+const CHART_SERIES_COLORS = { min: "green", avg: "blue", max: "red", timeoutPct: "red" };
+
+function applyChartSelection(from, to) {
+	const start = Math.max(selectedRangeFrom, from);
+	const end = Math.min(selectedRangeTo, to);
+	if (end - start < 60_000 || (start === selectedRangeFrom && end === selectedRangeTo)) return;
+	void applyDateRangeValues(start, end, "Graph selection applied").catch((error) => showToast(error.message, "bad"));
+}
+
 function parseChartViewKey(key) {
 	const [section, slot] = key.split(":");
 	return { section, slot };
@@ -626,18 +359,30 @@ async function refreshChartView() {
 	if (requestId !== chartViewRequestId || !metrics) return;
 	activeMetrics = metrics;
 
-	const definition = normalizeChartDefinition(metrics[slot] ?? metrics.primary);
-	const select = byId("chartView");
-	byId("primaryChartTitle").textContent = select.selectedOptions[0]?.textContent ?? definition.title;
+	const definition = metrics[slot] ?? metrics.primary;
+	const title = byId("chartView").selectedOptions[0]?.textContent ?? definition.title;
+	const rangeDurationMs = Number(metrics.rangeDurationMs ?? selectedRangeTo - selectedRangeFrom);
+	const bucketMs = Number(metrics.bucketMs ?? 60_000);
+	const hour12 = dateTimeFormat === "browser" ? undefined : dateTimeFormat === "mdy-12";
+	byId("primaryChartTitle").textContent = title;
 	byId("primaryChartSubtitle").textContent = definition.subtitle;
-	byId("hostChartEmpty").classList.add("hidden");
-	byId("hostChart").classList.remove("hidden");
-
-	hostChart?.destroy();
-	hostChart = createChart("hostChart", definition);
-	const showExplicitBreakdown = slot === "secondary" && metrics.breakdown?.length;
-	const summaryItems = showExplicitBreakdown ? metrics.breakdown : summarizeChartDefinition(definition);
-	renderSummaryList("hostChartSummary", summaryItems, showExplicitBreakdown ? formatNumber : metricValueFormatter(definition.valueFormat));
+	renderChart(
+		byId("hostChart"),
+		{ ...definition, timeSeries: true },
+		{
+			id: `host:${chartViewSelection}`,
+			title,
+			tools: byId("hostChartTools"),
+			format: metricValueFormatter(definition.valueFormat),
+			timeLabel: (bucket, detailed) => (detailed ? formatDate(new Date(Number(bucket))) : axisTimeLabel(bucket, rangeDurationMs, hour12)),
+			bucketMs,
+			grid: { bucketMs, bucketCount: metrics.bucketCount, end: selectedRangeTo },
+			palette: CHART_PALETTE,
+			colors: CHART_SERIES_COLORS,
+			onSelectRange: applyChartSelection,
+		},
+	);
+	renderBreakdown(byId("hostChartSummary"), slot === "secondary" ? metrics.breakdown : [], formatNumber);
 }
 
 async function loadAll() {
@@ -717,7 +462,6 @@ function bindActions() {
 	window.addEventListener(
 		"pagehide",
 		() => {
-			hostChart?.destroy();
 			stopLivePolling();
 		},
 		{ once: true },

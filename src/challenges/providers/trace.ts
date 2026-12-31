@@ -31,7 +31,7 @@ const GENERIC_FAILURE_REASON = "traceChallengeFailed";
 const DEFAULT_TRACK_COLOR = "#1e293b";
 const DEFAULT_TARGET_COLOR = "#ff4d4d";
 const DEFAULT_TRAIL_COLOR = "#22d3ee";
-const DEFAULT_BALL_COLOR = "#7c3aed";
+const DEFAULT_BALL_COLOR = "#2563eb";
 const DEFAULT_BACKGROUND_COLOR = "#0b1220";
 
 function shapeConfig(config: Record<string, unknown>): TraceShape {

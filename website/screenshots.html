@@ -18,20 +18,23 @@
 			content="A tour of the BurrowGate dashboard: traffic monitoring, network policies, managed protection, GeoIP analytics, access lists, streams, and more."
 		/>
 		<meta property="og:url" content="https://burrowgate.org/screenshots" />
-		<meta property="og:image" content="https://burrowgate.org/assets/og-image.png" />
+		<meta property="og:image" content="https://burrowgate.org/assets/og-image.png?v=2" />
 		<meta name="twitter:card" content="summary_large_image" />
 
-		<meta name="theme-color" content="#070a0f" />
-		<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
-		<link rel="alternate icon" href="/assets/favicon.ico" />
-		<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
-		<link rel="stylesheet" href="/css/style.css" />
+		<meta name="color-scheme" content="light dark" />
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1117" />
+		<link rel="icon" href="/assets/favicon.svg?v=2" type="image/svg+xml" />
+		<link rel="alternate icon" href="/assets/favicon.ico?v=2" />
+		<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2" />
+		<script src="/js/theme.js?v=2"></script>
+		<link rel="stylesheet" href="/css/style.css?v=2" />
 	</head>
 	<body>
 		<a class="skip-link" href="#main">Skip to content</a>
 
 		<header class="site-header">
-			<div class="shell row between">
+			<div class="shell">
 				<a class="brand" href="/">
 					<span class="mark" aria-hidden="true"></span>
 					BurrowGate
@@ -47,13 +50,44 @@
 					<ul class="nav-links">
 						<li><a href="/features">Features</a></li>
 						<li><a href="/compare">Compare</a></li>
-						<li><a href="/screenshots" class="active">Screenshots</a></li>
+						<li><a href="/screenshots" class="active" aria-current="page">Screenshots</a></li>
 						<li><a href="/docs">Docs</a></li>
-						<li><a href="https://github.com/Rabbit-Company/BurrowGate" target="_blank" rel="noopener">GitHub</a></li>
 					</ul>
 					<div class="nav-actions">
-						<a class="button secondary" href="https://discord.rabbit-company.com/" target="_blank" rel="noopener">Discord</a>
-						<a class="button gradient" href="/#quickstart">Get started</a>
+						<div class="theme-switch" role="group" aria-label="Theme">
+							<button type="button" data-theme-choice="light" aria-pressed="false" aria-label="Light theme" title="Light theme">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<circle cx="12" cy="12" r="4" />
+									<path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+								</svg>
+							</button>
+							<button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="Dark theme" title="Dark theme">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+								</svg>
+							</button>
+							<button type="button" data-theme-choice="auto" aria-pressed="false" aria-label="Match the system theme" title="Match the system theme">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<rect x="3" y="4" width="18" height="12" rx="2" />
+									<path d="M8 20h8M12 16v4" />
+								</svg>
+							</button>
+						</div>
+						<a class="icon-button" href="https://github.com/Rabbit-Company/BurrowGate" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">
+							<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+								<path
+									d="M12 .5C5.73.5.5 5.73.5 12c0 5.09 3.29 9.4 7.86 10.93.57.1.78-.25.78-.55 0-.27-.01-1.16-.02-2.11-3.2.7-3.88-1.36-3.88-1.36-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.64 1.58.24 2.75.12 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .3.2.66.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5Z"
+								/>
+							</svg>
+						</a>
+						<a class="icon-button" href="https://discord.rabbit-company.com/" target="_blank" rel="noopener" aria-label="Discord" title="Discord">
+							<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+								<path
+									d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.07.07 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.319 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.073.073 0 0 1 .078.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.076.076 0 0 0-.04.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.029 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.055c.5-5.177-.838-9.674-3.548-13.66a.061.061 0 0 0-.031-.03ZM8.02 15.33c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.955-2.42 2.157-2.42 1.21 0 2.176 1.096 2.157 2.42 0 1.334-.955 2.42-2.157 2.42Zm7.975 0c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.955-2.42 2.157-2.42 1.21 0 2.176 1.096 2.157 2.42 0 1.334-.946 2.42-2.157 2.42Z"
+								/>
+							</svg>
+						</a>
+						<a class="button" href="/#quickstart">Get started</a>
 					</div>
 				</div>
 			</div>
@@ -62,7 +96,7 @@
 		<main id="main">
 			<section class="page-hero">
 				<div class="shell">
-					<div class="eyebrow center">Gallery</div>
+					<div class="eyebrow">Gallery</div>
 					<h1>A look inside the dashboard</h1>
 					<p>Click any card to view it full size. Most dashboard pages run long, so their screenshots open in a scrollable viewer.</p>
 				</div>
@@ -70,49 +104,34 @@
 
 			<section class="section">
 				<div class="shell">
-					<div class="filter-bar" role="tablist" aria-label="Filter screenshots by category">
+					<div class="filter-bar" role="group" aria-label="Filter screenshots by category">
 						<button class="filter-chip active" data-filter="all" type="button">All</button>
 						<button class="filter-chip" data-filter="monitoring" type="button">Monitoring</button>
-						<button class="filter-chip" data-filter="security" type="button">Security &amp; Access</button>
+						<button class="filter-chip" data-filter="security" type="button">Security and access</button>
 						<button class="filter-chip" data-filter="streams" type="button">Streams</button>
 						<button class="filter-chip" data-filter="config" type="button">Configuration</button>
 					</div>
 
 					<div class="grid grid-3" id="shot-grid">
 						<button
-							class="shot-card tall"
+							class="shot-card"
 							type="button"
 							data-category="monitoring"
 							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/traffic.webp"
-							data-alt="BurrowGate traffic monitoring page"
-							data-title="Traffic monitoring"
-							data-desc="Full page capture - scroll to see the entire view."
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/dashboard-overview.webp"
+							data-alt="Overview in the BurrowGate dashboard"
+							data-title="Overview"
+							data-desc="Requests, blocked traffic, errors, latency, challenges and cache hit ratio for the selected range."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge accent">Monitoring</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/traffic.webp"
-									alt="BurrowGate traffic monitoring page"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/dashboard-overview-thumb.webp"
+									alt="Overview in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z" />
-										<circle cx="12" cy="12" r="3" /></svg
-									><strong>Traffic</strong><span>screenshots/traffic.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -121,53 +140,14 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Traffic</h3>
-								<p>Request volume, blocked requests, errors, and latency charts.</p>
-							</div>
-						</button>
-
-						<button
-							class="shot-card tall"
-							type="button"
-							data-category="monitoring"
-							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/sessions.webp"
-							data-alt="BurrowGate visitor session monitoring"
-							data-title="Sessions"
-							data-desc="Active, expired, and revoked visitor sessions."
-						>
-							<div class="shot-media">
-								<span class="shot-tag badge accent">Monitoring</span>
-								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/sessions.webp"
-									alt="BurrowGate visitor session monitoring"
-									loading="lazy"
-									data-remove-on-error
-								/>
-								<div class="shot-placeholder">
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Overview</strong>
+									<span>screenshots/dashboard-overview.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<circle cx="8" cy="15" r="4" />
-										<path d="M11 12l8-8" />
-										<path d="M16 7l2 2" />
-										<path d="M13 10l2 2" /></svg
-									><strong>Sessions</strong><span>screenshots/sessions.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -176,108 +156,35 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Sessions</h3>
-								<p>Active, expired, and revoked visitor sessions.</p>
-							</div>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Overview</span>
+								<span class="shot-desc">Requests, blocked traffic, errors, latency, challenges and cache hit ratio for the selected range.</span>
+							</span>
 						</button>
-
-						<button
-							class="shot-card tall"
-							type="button"
-							data-category="monitoring"
-							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/bandwidth.webp"
-							data-alt="BurrowGate bandwidth monitoring"
-							data-title="Bandwidth"
-							data-desc="Client-side and upstream bandwidth, split by protocol and country."
-						>
-							<div class="shot-media">
-								<span class="shot-tag badge accent">Monitoring</span>
-								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/bandwidth.webp"
-									alt="BurrowGate bandwidth monitoring"
-									loading="lazy"
-									data-remove-on-error
-								/>
-								<div class="shot-placeholder">
-									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M17 3l4 4-4 4" />
-										<path d="M21 7H9" />
-										<path d="M7 21l-4-4 4-4" />
-										<path d="M3 17h12" /></svg
-									><strong>Bandwidth</strong><span>screenshots/bandwidth.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.8"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Bandwidth</h3>
-								<p>Client-side vs. upstream traffic, by IP, protocol, and country.</p>
-							</div>
-						</button>
-
 						<button
 							class="shot-card"
 							type="button"
 							data-category="monitoring"
 							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/geoip-map.webp"
-							data-alt="BurrowGate GeoIP interactive world map"
-							data-title="GeoIP analytics"
-							data-desc="Interactive SVG world map for request and session volume."
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/traffic.webp"
+							data-alt="Traffic in the BurrowGate dashboard"
+							data-title="Traffic"
+							data-desc="Traffic volume, a country map, top networks, referrers and the searchable request log."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge accent">Monitoring</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/geoip-map.webp"
-									alt="BurrowGate GeoIP interactive world map"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/traffic-thumb.webp"
+									alt="Traffic in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<circle cx="12" cy="12" r="8" />
-										<path d="M4 12h16" />
-										<path d="M12 4a12 12 0 0 1 0 16" />
-										<path d="M12 4a12 12 0 0 0 0 16" /></svg
-									><strong>GeoIP map</strong><span>screenshots/geoip-map.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -286,52 +193,104 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>GeoIP analytics</h3>
-								<p>Interactive world map for request volume by country.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Traffic</strong>
+									<span>screenshots/traffic.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Traffic</span>
+								<span class="shot-desc">Traffic volume, a country map, top networks, referrers and the searchable request log.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card"
+							type="button"
+							data-category="monitoring"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/bandwidth.webp"
+							data-alt="Bandwidth in the BurrowGate dashboard"
+							data-title="Bandwidth"
+							data-desc="Bytes sent and received per client and per origin, with the heaviest addresses listed."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/bandwidth-thumb.webp"
+									alt="Bandwidth in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Bandwidth</strong>
+									<span>screenshots/bandwidth.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Bandwidth</span>
+								<span class="shot-desc">Bytes sent and received per client and per origin, with the heaviest addresses listed.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
 							type="button"
 							data-category="monitoring"
 							data-lightbox-trigger
 							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/cache.webp"
-							data-alt="BurrowGate cache dashboard"
+							data-alt="Cache in the BurrowGate dashboard"
 							data-title="Cache"
-							data-desc="Hit ratio, top paths, and scoped purge controls."
+							data-desc="Hit, miss and bypass counts, live cache memory and the paths served from cache most often."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge accent">Monitoring</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/cache.webp"
-									alt="BurrowGate cache dashboard"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/cache-thumb.webp"
+									alt="Cache in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<ellipse cx="12" cy="5" rx="7" ry="3" />
-										<path d="M5 5v6c0 1.7 3.1 3 7 3s7-1.3 7-3V5" />
-										<path d="M5 11v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" /></svg
-									><strong>Cache</strong><span>screenshots/cache.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -340,50 +299,51 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Cache</h3>
-								<p>Hit ratio, top paths, runtime memory, and scoped purge.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Cache</strong>
+									<span>screenshots/cache.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Cache</span>
+								<span class="shot-desc">Hit, miss and bypass counts, live cache memory and the paths served from cache most often.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card"
 							type="button"
-							data-category="security"
+							data-category="monitoring"
 							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/network-policies.webp"
-							data-alt="BurrowGate network policies"
-							data-title="Network policies"
-							data-desc="IPv4, IPv6, CIDR, ASN, and country rules."
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/sessions.webp"
+							data-alt="Sessions in the BurrowGate dashboard"
+							data-title="Sessions"
+							data-desc="Sessions created over time, with active and recent sessions listed below."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge warn">Security</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/network-policies.webp"
-									alt="BurrowGate network policies"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/sessions-thumb.webp"
+									alt="Sessions in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M4 5h16l-6 7v6l-4 2v-8z" /></svg
-									><strong>Network policies</strong><span>screenshots/network-policies.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -392,52 +352,51 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Network policies</h3>
-								<p>IP, CIDR, ASN, and country pass/bypass/block/challenge rules.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Sessions</strong>
+									<span>screenshots/sessions.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Sessions</span>
+								<span class="shot-desc">Sessions created over time, with active and recent sessions listed below.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card contain"
 							type="button"
-							data-category="security"
+							data-category="monitoring"
 							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/route-policies.webp"
-							data-alt="BurrowGate route policies"
-							data-title="Route policies"
-							data-desc="Per-path and per-method access modes and rate limits."
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/geoip-map.webp"
+							data-alt="Country map in the BurrowGate dashboard"
+							data-title="Country map"
+							data-desc="Requests by country with the top countries listed alongside."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge warn">Security</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/route-policies.webp"
-									alt="BurrowGate route policies"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/geoip-map-thumb.webp"
+									alt="Country map in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M4 15a8 8 0 1 1 16 0" />
-										<path d="M12 15l4-5" />
-										<circle cx="12" cy="15" r="1" /></svg
-									><strong>Route policies</strong><span>screenshots/route-policies.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -446,51 +405,316 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Route policies</h3>
-								<p>Per-path and per-method access modes and rate limits.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Country map</strong>
+									<span>screenshots/geoip-map.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Country map</span>
+								<span class="shot-desc">Requests by country with the top countries listed alongside.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card contain"
+							type="button"
+							data-category="monitoring"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/chart-latency.webp"
+							data-alt="Latency distribution in the BurrowGate dashboard"
+							data-title="Latency distribution"
+							data-desc="Requests per interval grouped by how long they took to answer."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/chart-latency-thumb.webp"
+									alt="Latency distribution in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Latency distribution</strong>
+									<span>screenshots/chart-latency.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Latency distribution</span>
+								<span class="shot-desc">Requests per interval grouped by how long they took to answer.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="monitoring"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/host.webp"
+							data-alt="Host in the BurrowGate dashboard"
+							data-title="Host"
+							data-desc="Live processor, memory, storage and network use with internet latency history."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/host-thumb.webp"
+									alt="Host in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Host</strong>
+									<span>screenshots/host.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Host</span>
+								<span class="shot-desc">Live processor, memory, storage and network use with internet latency history.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="monitoring"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/notifications.webp"
+							data-alt="Notifications in the BurrowGate dashboard"
+							data-title="Notifications"
+							data-desc="Webhook alerts for origin health, connectivity and bans, with their delivery history."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/notifications-thumb.webp"
+									alt="Notifications in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Notifications</strong>
+									<span>screenshots/notifications.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Notifications</span>
+								<span class="shot-desc">Webhook alerts for origin health, connectivity and bans, with their delivery history.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="monitoring"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/dashboard-overview-light.webp"
+							data-alt="Light theme in the BurrowGate dashboard"
+							data-title="Light theme"
+							data-desc="The same overview in the light theme. The dashboard follows the system setting or a fixed choice."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/dashboard-overview-light-thumb.webp"
+									alt="Light theme in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Light theme</strong>
+									<span>screenshots/dashboard-overview-light.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Light theme</span>
+								<span class="shot-desc">The same overview in the light theme. The dashboard follows the system setting or a fixed choice.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card contain"
+							type="button"
+							data-category="monitoring"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/mobile.webp"
+							data-alt="Phone layout in the BurrowGate dashboard"
+							data-title="Phone layout"
+							data-desc="The dashboard on a phone screen 390 pixels wide."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/mobile-thumb.webp"
+									alt="Phone layout in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Phone layout</strong>
+									<span>screenshots/mobile.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Monitoring</span>
+								<span class="shot-title">Phone layout</span>
+								<span class="shot-desc">The dashboard on a phone screen 390 pixels wide.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
 							type="button"
 							data-category="security"
 							data-lightbox-trigger
 							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/managed-protection.webp"
-							data-alt="BurrowGate managed request protection rules"
+							data-alt="Managed protection in the BurrowGate dashboard"
 							data-title="Managed protection"
-							data-desc="Monitor and block mode outcomes for WAF-style rules."
+							data-desc="Clean, monitored and blocked requests with the rules that matched most often."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge warn">Security</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/managed-protection.webp"
-									alt="BurrowGate managed request protection rules"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/managed-protection-thumb.webp"
+									alt="Managed protection in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
-										<path d="M9 12l2 2 4-4" /></svg
-									><strong>Managed protection</strong><span>screenshots/managed-protection.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -499,53 +723,157 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Managed protection</h3>
-								<p>Monitor/block modes with per-route overrides and audit trail.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Managed protection</strong>
+									<span>screenshots/managed-protection.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Managed protection</span>
+								<span class="shot-desc">Clean, monitored and blocked requests with the rules that matched most often.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card"
+							type="button"
+							data-category="security"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/network-policies.webp"
+							data-alt="Network rules in the BurrowGate dashboard"
+							data-title="Network rules"
+							data-desc="Allow, challenge and block rules for addresses, countries and networks."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/network-policies-thumb.webp"
+									alt="Network rules in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Network rules</strong>
+									<span>screenshots/network-policies.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Network rules</span>
+								<span class="shot-desc">Allow, challenge and block rules for addresses, countries and networks.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="security"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/route-policies.webp"
+							data-alt="Route policies in the BurrowGate dashboard"
+							data-title="Route policies"
+							data-desc="Access modes, rate limits and overrides per path, with their outcomes charted."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/route-policies-thumb.webp"
+									alt="Route policies in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Route policies</strong>
+									<span>screenshots/route-policies.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Route policies</span>
+								<span class="shot-desc">Access modes, rate limits and overrides per path, with their outcomes charted.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
 							type="button"
 							data-category="security"
 							data-lightbox-trigger
 							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/access-lists.webp"
-							data-alt="BurrowGate access list users"
+							data-alt="Access lists in the BurrowGate dashboard"
 							data-title="Access lists"
-							data-desc="Global users, TOTP and WebAuthn two-factor, and SSO configuration."
+							data-desc="Username and password sign-in for a site, with optional two-factor and single sign-on."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge warn">Security</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/access-lists.webp"
-									alt="BurrowGate access list users"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/access-lists-thumb.webp"
+									alt="Access lists in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<circle cx="8" cy="15" r="4" />
-										<path d="M11 12l8-8" />
-										<path d="M16 7l2 2" />
-										<path d="M13 10l2 2" /></svg
-									><strong>Access lists</strong><span>screenshots/access-lists.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -554,50 +882,51 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Access lists</h3>
-								<p>Global users, TOTP/WebAuthn two-factor, and OIDC SSO.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Access lists</strong>
+									<span>screenshots/access-lists.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Access lists</span>
+								<span class="shot-desc">Username and password sign-in for a site, with optional two-factor and single sign-on.</span>
+							</span>
 						</button>
-
 						<button
 							class="shot-card"
 							type="button"
 							data-category="security"
 							data-lightbox-trigger
 							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/challenge-page.webp"
-							data-alt="BurrowGate visitor-facing browser challenge page"
-							data-title="Challenge page"
-							data-desc="The proof-of-work challenge a visitor sees before verification."
+							data-alt="BurrowGate proof of work challenge page"
+							data-title="Proof of work challenge"
+							data-desc="What a visitor sees while the browser solves the proof of work."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge warn">Security</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/challenge-page.webp"
-									alt="BurrowGate visitor-facing browser challenge page"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/challenge-page-thumb.webp"
+									alt="BurrowGate proof of work challenge page"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z" /></svg
-									><strong>Challenge page</strong><span>screenshots/challenge-page.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -606,51 +935,263 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Challenge page</h3>
-								<p>The visitor-facing proof-of-work verification screen.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Proof of work challenge</strong>
+									<span>screenshots/challenge-page.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Proof of work challenge</span>
+								<span class="shot-desc">What a visitor sees while the browser solves the proof of work.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card"
+							type="button"
+							data-category="security"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/challenge-slider.webp"
+							data-alt="BurrowGate slider challenge page"
+							data-title="Slider challenge"
+							data-desc="An interactive step that asks the visitor to drag a slider into place."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/challenge-slider-thumb.webp"
+									alt="BurrowGate slider challenge page"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Slider challenge</strong>
+									<span>screenshots/challenge-slider.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Slider challenge</span>
+								<span class="shot-desc">An interactive step that asks the visitor to drag a slider into place.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="security"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/firewall-sync.webp"
+							data-alt="Firewall Sync in the BurrowGate dashboard"
+							data-title="Firewall Sync"
+							data-desc="Banned addresses pushed to nftables, Cloudflare, UniFi, OVH or AWS so blocked traffic never reaches the host."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/firewall-sync-thumb.webp"
+									alt="Firewall Sync in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Firewall Sync</strong>
+									<span>screenshots/firewall-sync.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Firewall Sync</span>
+								<span class="shot-desc">Banned addresses pushed to nftables, Cloudflare, UniFi, OVH or AWS so blocked traffic never reaches the host.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="security"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/crowdsec.webp"
+							data-alt="CrowdSec in the BurrowGate dashboard"
+							data-title="CrowdSec"
+							data-desc="The connection to a CrowdSec Local API, decision scopes and AppSec inspection."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/crowdsec-thumb.webp"
+									alt="CrowdSec in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>CrowdSec</strong>
+									<span>screenshots/crowdsec.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">CrowdSec</span>
+								<span class="shot-desc">The connection to a CrowdSec Local API, decision scopes and AppSec inspection.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="security"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/sign-in.webp"
+							data-alt="BurrowGate sign in page"
+							data-title="Sign in"
+							data-desc="The dashboard sign-in page."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/sign-in-thumb.webp"
+									alt="BurrowGate sign in page"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Sign in</strong>
+									<span>screenshots/sign-in.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Security and access</span>
+								<span class="shot-title">Sign in</span>
+								<span class="shot-desc">The dashboard sign-in page.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
 							type="button"
 							data-category="streams"
 							data-lightbox-trigger
 							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/streams.webp"
-							data-alt="BurrowGate TCP and UDP streams dashboard"
+							data-alt="Streams in the BurrowGate dashboard"
 							data-title="Streams"
-							data-desc="Live TCP connections, UDP peers, and per-stream bandwidth."
+							data-desc="Live TCP connections and UDP peers with volume, countries and networks."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge info">Streams</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/streams.webp"
-									alt="BurrowGate TCP and UDP streams dashboard"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/streams-thumb.webp"
+									alt="Streams in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<path d="M4 8h13l-3-3" />
-										<path d="M20 16H7l3 3" /></svg
-									><strong>Streams</strong><span>screenshots/streams.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -659,51 +1200,51 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>TCP &amp; UDP streams</h3>
-								<p>Live connections, UDP peers, and per-port bandwidth.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Streams</strong>
+									<span>screenshots/streams.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Streams</span>
+								<span class="shot-title">Streams</span>
+								<span class="shot-desc">Live TCP connections and UDP peers with volume, countries and networks.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card"
 							type="button"
-							data-category="config"
+							data-category="streams"
 							data-lightbox-trigger
-							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/tls.webp"
-							data-alt="BurrowGate TLS certificate management"
-							data-title="TLS certificates"
-							data-desc="Let's Encrypt automation (HTTP-01 or DNS-01) and uploaded certificate management."
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/streams-traffic-log.webp"
+							data-alt="Stream traffic log in the BurrowGate dashboard"
+							data-title="Stream traffic log"
+							data-desc="Every connection, disconnect, block and upstream error for a stream."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge">Configuration</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/tls.webp"
-									alt="BurrowGate TLS certificate management"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/streams-traffic-log-thumb.webp"
+									alt="Stream traffic log in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<rect x="5" y="11" width="14" height="9" rx="2" />
-										<path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg
-									><strong>TLS certificates</strong><span>screenshots/tls.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -712,52 +1253,104 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>TLS certificates</h3>
-								<p>Let's Encrypt automation (HTTP-01 or DNS-01) and uploaded certificate chains.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Stream traffic log</strong>
+									<span>screenshots/streams-traffic-log.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Streams</span>
+								<span class="shot-title">Stream traffic log</span>
+								<span class="shot-desc">Every connection, disconnect, block and upstream error for a stream.</span>
+							</span>
 						</button>
-
 						<button
-							class="shot-card tall"
+							class="shot-card"
+							type="button"
+							data-category="streams"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/streams-network-rules.webp"
+							data-alt="Stream network rules in the BurrowGate dashboard"
+							data-title="Stream network rules"
+							data-desc="Address, country and network rules applied before a connection reaches the upstream."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/streams-network-rules-thumb.webp"
+									alt="Stream network rules in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Stream network rules</strong>
+									<span>screenshots/streams-network-rules.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Streams</span>
+								<span class="shot-title">Stream network rules</span>
+								<span class="shot-desc">Address, country and network rules applied before a connection reaches the upstream.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
 							type="button"
 							data-category="config"
 							data-lightbox-trigger
 							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/sites.webp"
-							data-alt="BurrowGate sites list and editor"
+							data-alt="Sites in the BurrowGate dashboard"
 							data-title="Sites"
-							data-desc="Hostname routing, origins, and per-site defaults."
+							data-desc="Every proxied site with its origin, access mode and share of traffic."
 						>
-							<div class="shot-media">
-								<span class="shot-tag badge">Configuration</span>
+							<span class="shot-media">
 								<img
-									src="https://cdn.rabbit-company.com/burrowgate/screenshots/sites.webp"
-									alt="BurrowGate sites list and editor"
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/sites-thumb.webp"
+									alt="Sites in the BurrowGate dashboard"
 									loading="lazy"
 									data-remove-on-error
 								/>
-								<div class="shot-placeholder">
+								<span class="shot-placeholder">
 									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.6"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<rect x="4" y="4" width="16" height="6" rx="1.5" />
-										<rect x="4" y="14" width="16" height="6" rx="1.5" />
-										<path d="M8 7h.01M8 17h.01" /></svg
-									><strong>Sites</strong><span>screenshots/sites.webp</span>
-								</div>
-								<span class="shot-expand"
-									><svg
 										viewBox="0 0 24 24"
 										fill="none"
 										stroke="currentColor"
@@ -766,15 +1359,190 @@
 										stroke-linejoin="round"
 										aria-hidden="true"
 									>
-										<circle cx="10" cy="10" r="7" />
-										<path d="M21 21l-4.3-4.3" />
-										<path d="M10 7v6M7 10h6" /></svg
-								></span>
-							</div>
-							<div class="shot-meta">
-								<h3>Sites</h3>
-								<p>Hostname routing, origins, TLS, and per-site defaults.</p>
-							</div>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Sites</strong>
+									<span>screenshots/sites.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Configuration</span>
+								<span class="shot-title">Sites</span>
+								<span class="shot-desc">Every proxied site with its origin, access mode and share of traffic.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="config"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/tls.webp"
+							data-alt="HTTPS and certificates in the BurrowGate dashboard"
+							data-title="HTTPS and certificates"
+							data-desc="Automatic Let&#x27;s Encrypt certificates, uploaded certificates and the issuance history."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/tls-thumb.webp"
+									alt="HTTPS and certificates in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>HTTPS and certificates</strong>
+									<span>screenshots/tls.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Configuration</span>
+								<span class="shot-title">HTTPS and certificates</span>
+								<span class="shot-desc">Automatic Let&#x27;s Encrypt certificates, uploaded certificates and the issuance history.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="config"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/dns-providers.webp"
+							data-alt="DNS providers in the BurrowGate dashboard"
+							data-title="DNS providers"
+							data-desc="TSIG-signed DNS servers used to issue certificates through DNS-01."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/dns-providers-thumb.webp"
+									alt="DNS providers in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>DNS providers</strong>
+									<span>screenshots/dns-providers.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Configuration</span>
+								<span class="shot-title">DNS providers</span>
+								<span class="shot-desc">TSIG-signed DNS servers used to issue certificates through DNS-01.</span>
+							</span>
+						</button>
+						<button
+							class="shot-card"
+							type="button"
+							data-category="config"
+							data-lightbox-trigger
+							data-full="https://cdn.rabbit-company.com/burrowgate/screenshots/cluster.webp"
+							data-alt="Cluster in the BurrowGate dashboard"
+							data-title="Cluster"
+							data-desc="The nodes of a high availability cluster and their replication state."
+						>
+							<span class="shot-media">
+								<img
+									src="https://cdn.rabbit-company.com/burrowgate/screenshots/cluster-thumb.webp"
+									alt="Cluster in the BurrowGate dashboard"
+									loading="lazy"
+									data-remove-on-error
+								/>
+								<span class="shot-placeholder">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<rect x="3" y="4" width="18" height="14" rx="2" />
+										<path d="m7 13 3-3 2 2 4-4" />
+									</svg>
+									<strong>Cluster</strong>
+									<span>screenshots/cluster.webp</span>
+								</span>
+								<span class="shot-expand" aria-hidden="true">
+									<svg
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+									</svg>
+								</span>
+							</span>
+							<span class="shot-meta">
+								<span class="shot-kind">Configuration</span>
+								<span class="shot-title">Cluster</span>
+								<span class="shot-desc">The nodes of a high availability cluster and their replication state.</span>
+							</span>
 						</button>
 					</div>
 				</div>
@@ -783,11 +1551,13 @@
 			<section class="section section-border-top">
 				<div class="shell">
 					<div class="cta-band">
-						<div class="eyebrow center">Like what you see</div>
-						<h2>Run it in front of your own sites</h2>
-						<p>Self-hosted, EUPL-1.2-licensed, and ready for Docker Compose.</p>
-						<div class="row center wrap">
-							<a class="button gradient lg" href="/#quickstart">Get started</a>
+						<div>
+							<div class="eyebrow">Like what you see</div>
+							<h2>Run it in front of your own sites</h2>
+							<p>Self-hosted, EUPL-1.2-licensed, and ready for Docker Compose.</p>
+						</div>
+						<div class="row wrap">
+							<a class="button lg" href="/#quickstart">Get started</a>
 							<a class="button secondary lg" href="/features">Browse features</a>
 						</div>
 					</div>
@@ -809,7 +1579,7 @@
 					</button>
 				</div>
 				<div class="lightbox-media">
-					<img src="" alt="" />
+					<img alt="" />
 				</div>
 				<p class="lightbox-hint">Press Esc or click outside the image to close.</p>
 			</div>
@@ -874,6 +1644,9 @@
 						<ul>
 							<li><a href="https://rabbit-company.com/" target="_blank" rel="noopener">Rabbit Company</a></li>
 							<li><a href="https://github.com/Rabbit-Company/BurrowGate/blob/main/LICENSE" target="_blank" rel="noopener">EUPL-1.2 license</a></li>
+							<li>
+								<a href="https://rabbit-company.com/product?id=6&amp;color=Black%20Heather&amp;size=M" target="_blank" rel="noopener">BurrowGate T-Shirt</a>
+							</li>
 						</ul>
 					</div>
 				</div>
@@ -884,6 +1657,6 @@
 			</div>
 		</footer>
 
-		<script src="/js/main.js"></script>
+		<script src="/js/main.js?v=2"></script>
 	</body>
 </html>

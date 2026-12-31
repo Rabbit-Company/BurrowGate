@@ -1,4 +1,6 @@
 (function () {
+	const RELEASES_URL = "https://github.com/Rabbit-Company/BurrowGate/releases";
+
 	function escapeHtml(value) {
 		return String(value ?? "")
 			.replaceAll("&", "&amp;")
@@ -60,9 +62,10 @@
 		overlay.id = "updateCheckModalOverlay";
 		overlay.className = "modal-overlay hidden";
 		overlay.innerHTML =
-			'<div class="modal modal-large"><div class="modal-header"><h2 id="updateCheckModalTitle">Update available</h2>' +
+			'<div class="modal modal-large"><div class="modal-header"><h2 id="updateCheckModalTitle">Release notes</h2>' +
 			'<button type="button" class="button secondary icon-button modal-close" id="updateCheckModalClose" aria-label="Close">&times;</button></div>' +
 			'<div class="modal-body">' +
+			'<p class="muted" id="updateCheckModalSummary"></p>' +
 			'<div id="updateCheckModalNotes"></div>' +
 			'<p class="updateCheckModalFooter"><a id="updateCheckModalLink" target="_blank" rel="noopener noreferrer">View this release on GitHub</a></p></div></div>';
 		document.body.appendChild(overlay);
@@ -76,9 +79,16 @@
 		return overlay;
 	}
 
+	function releaseSummary(status) {
+		if (status.updateAvailable) return `This instance runs v${status.currentVersion} and v${status.latestVersion} is available.`;
+		if (status.currentVersion === status.latestVersion) return `This instance runs v${status.currentVersion}, the latest release.`;
+		return `This instance runs v${status.currentVersion}, which is newer than the latest release v${status.latestVersion}.`;
+	}
+
 	function showModal(status) {
 		const overlay = ensureModal();
 		document.getElementById("updateCheckModalTitle").textContent = status.releaseName || `v${status.latestVersion}`;
+		document.getElementById("updateCheckModalSummary").textContent = releaseSummary(status);
 		document.getElementById("updateCheckModalNotes").innerHTML = renderReleaseNotes(status.releaseNotes);
 		const link = document.getElementById("updateCheckModalLink");
 		link.href = status.releaseUrl || "#";
@@ -86,27 +96,32 @@
 		document.body.classList.add("modal-open");
 	}
 
-	async function init() {
-		const anchor = document.querySelector(".version-tag");
-		if (!anchor || anchor.dataset.updateCheckAttached) return;
-		anchor.dataset.updateCheckAttached = "1";
-		let status;
-		try {
-			const response = await fetch("/_burrowgate/api/admin/update-status");
-			if (!response.ok) return;
-			status = await response.json();
-		} catch {
-			return;
-		}
-		if (!status || !status.updateAvailable || !status.latestVersion) return;
-		const badge = document.createElement("button");
-		badge.type = "button";
-		badge.className = "badge info update-check-badge";
-		badge.textContent = `Update available: v${status.latestVersion}`;
-		badge.addEventListener("click", () => showModal(status));
-		anchor.insertAdjacentElement("afterend", badge);
+	let cached = null;
+
+	async function loadStatus() {
+		if (cached) return cached;
+		const response = await fetch("/_burrowgate/api/admin/update-status");
+		if (!response.ok) throw new Error("Update status is unavailable");
+		cached = await response.json();
+		return cached;
 	}
 
-	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => void init());
-	else void init();
+	// The sidebar renders the version status on the server, so this script only opens the release notes.
+	function init() {
+		const trigger = document.querySelector("[data-release-notes]");
+		if (!trigger || trigger.dataset.updateCheckAttached) return;
+		trigger.dataset.updateCheckAttached = "1";
+		trigger.addEventListener("click", async () => {
+			try {
+				const status = await loadStatus();
+				if (status && status.latestVersion) showModal(status);
+				else window.open(RELEASES_URL, "_blank", "noopener");
+			} catch {
+				window.open(RELEASES_URL, "_blank", "noopener");
+			}
+		});
+	}
+
+	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+	else init();
 })();

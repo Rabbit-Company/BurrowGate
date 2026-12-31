@@ -133,7 +133,7 @@ describe("quizProvider create", () => {
 		expect(defaults.publicData.optionColor).toBe("#0f172a");
 		expect(defaults.publicData.optionBorderColor).toBe("#202d4b");
 		expect(defaults.publicData.optionTextColor).toBe("#e5e7eb");
-		expect(defaults.publicData.accentColor).toBe("#7c3aed");
+		expect(defaults.publicData.accentColor).toBe("#2563eb");
 
 		const custom = await quizProvider.create(createContext, {
 			...validConfig,

@@ -1,0 +1,69 @@
+.help-source {
+	display: none !important;
+}
+
+.help-tip {
+	display: inline-grid;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+	margin: 0 0 0 6px;
+	padding: 0;
+	border: 1px solid var(--border-strong);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted);
+	font-family: var(--font);
+	font-size: 10.5px;
+	font-weight: 700;
+	line-height: 1;
+	vertical-align: 1px;
+	cursor: help;
+}
+
+.help-tip:hover,
+.help-tip[aria-expanded="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.help-popover {
+	position: fixed;
+	z-index: 90;
+	width: max-content;
+	max-width: min(340px, calc(100vw - 16px));
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+	color: var(--text-2);
+	font-size: 13px;
+	font-weight: 400;
+	line-height: 1.5;
+	box-shadow: var(--shadow-lg);
+	overflow-wrap: anywhere;
+}
+
+.help-popover[hidden] {
+	display: none;
+}
+
+.help-popover code {
+	color: var(--text);
+}
+
+@media (pointer: coarse) {
+	.help-tip {
+		position: relative;
+		width: 18px;
+		height: 18px;
+		font-size: 11.5px;
+	}
+
+	.help-tip::after {
+		content: "";
+		position: absolute;
+		inset: -11px;
+	}
+}

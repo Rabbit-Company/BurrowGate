@@ -41,7 +41,7 @@ const DEFAULT_PASS_PERCENT = 100;
 const DEFAULT_OPTION_COLOR = "#0f172a";
 const DEFAULT_OPTION_BORDER_COLOR = "#202d4b";
 const DEFAULT_OPTION_TEXT_COLOR = "#e5e7eb";
-const DEFAULT_ACCENT_COLOR = "#7c3aed";
+const DEFAULT_ACCENT_COLOR = "#2563eb";
 
 interface QaEntry {
 	question: string;

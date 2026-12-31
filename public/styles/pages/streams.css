@@ -1,0 +1,36 @@
+.streams-layout {
+	display: grid;
+	grid-template-columns: minmax(18rem, 0.8fr) minmax(24rem, 1.2fr);
+	gap: 1rem;
+	align-items: start;
+}
+
+.stream-status-row {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+	font-size: 0.8rem;
+}
+
+.stream-protection-ban {
+	margin-top: 12px;
+}
+
+.protocol-toggles {
+	gap: 1rem;
+}
+
+@media (max-width: 900px) {
+	.streams-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+#streamAsnCard {
+	margin-bottom: 20px;
+}
+
+#streamRefererCard {
+	margin-bottom: 20px;
+}

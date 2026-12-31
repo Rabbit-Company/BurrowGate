@@ -38,10 +38,10 @@
 	style.textContent =
 		".bg-password-form{display:flex;gap:8px;justify-content:center;margin:18px 0;flex-wrap:wrap}" +
 		".bg-password-input{min-width:220px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:rgba(15,23,42,.9);color:#e5e7eb;font-size:14px;outline:none}" +
-		".bg-password-input:focus{border-color:#8b5cf6;box-shadow:0 0 0 2px rgba(139,92,246,.35)}" +
-		".bg-password-submit{padding:10px 16px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:rgba(139,92,246,.35);color:#e5e7eb;font-size:14px;cursor:pointer;outline:none}" +
-		".bg-password-submit:hover{background:rgba(139,92,246,.5)}" +
-		".bg-password-submit:focus-visible{border-color:#8b5cf6;box-shadow:0 0 0 2px rgba(139,92,246,.35)}" +
+		".bg-password-input:focus{border-color:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.35)}" +
+		".bg-password-submit{padding:10px 16px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:rgba(59,130,246,.35);color:#e5e7eb;font-size:14px;cursor:pointer;outline:none}" +
+		".bg-password-submit:hover{background:rgba(59,130,246,.5)}" +
+		".bg-password-submit:focus-visible{border-color:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.35)}" +
 		".bg-password-submit:disabled{opacity:.6;cursor:default}";
 	document.head.appendChild(style);
 

@@ -1,14 +1,23 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { adminPage } from "../src/ui/admin-page.ts";
 
 /**
- * `decisionClass` in public/admin.js colours a traffic row from a hardcoded list, and anything it
+ * `decisionClass` in public/web-proxy/badges.js colours a traffic row from a hardcoded list, and anything it
  * does not recognise falls through to green. Adding a decision without updating that list therefore
  * renders a blocked request as if it succeeded, which is exactly what happened to `crowdsec-blocked`
  * and `appsec-blocked`. These tests tie the two together so the next one cannot slip through.
  */
 
-const adminJs = await Bun.file("public/admin.js").text();
+const adminJs = (
+	await Promise.all(
+		readdirSync("public/web-proxy")
+			.filter((name) => name.endsWith(".js"))
+			.sort()
+			.map((name) => Bun.file(join("public/web-proxy", name)).text()),
+	)
+).join("\n");
 
 /** Every decision the Recent traffic filter offers, which is the catalog a user can actually select. */
 function offeredDecisions(): string[] {

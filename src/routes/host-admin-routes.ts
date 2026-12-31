@@ -16,14 +16,6 @@ export function registerHostAdminRoutes(app: Web<any>): void {
 		(await getAdminSession(ctx.req)) ? htmlResponse(hostPage()) : Response.redirect(new URL("/_burrowgate/admin/login", ctx.req.url).href, 302),
 	);
 
-	app.get(
-		"/_burrowgate/static/host-admin.js",
-		() =>
-			new Response(Bun.file("public/host-admin.js"), {
-				headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-			}),
-	);
-
 	app.get("/_burrowgate/api/admin/host/current", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded !== true) return guarded;

@@ -6,7 +6,13 @@ BurrowGate periodically checks GitHub Releases for a newer version and surfaces 
 
 Once per interval, BurrowGate makes an unauthenticated `GET` request to `https://api.github.com/repos/Rabbit-Company/BurrowGate/releases/latest` and compares the release's tag against the running version. Draft and pre-release releases are ignored, so the check only ever surfaces a published stable release.
 
-When a newer version is found, an **Update available** badge appears next to the version number in the dashboard header. It's part of the shared header, so it shows up on every dashboard page. Clicking the badge opens a modal with the release name, its notes, and a link to the release on GitHub. There is no in-app upgrade action. Upgrading is still the manual process described in [Upgrading](../README.md#upgrading).
+The result is shown beside the version number at the bottom of the dashboard sidebar, so it appears on every dashboard page:
+
+- **Up to date** when the running version is the latest published release.
+- **v1.2.3 available** when a newer release exists, with that release's version.
+- **Releases**, a plain link to the releases page on GitHub, when no check has completed yet or the check is disabled.
+
+Clicking **Up to date** or the available version opens a dialog with the release name, its notes, and a link to the release on GitHub. There is no in-app upgrade action. Upgrading is still the manual process described in [Upgrading](../README.md#upgrading).
 
 The check result is cached in memory per BurrowGate process. It is not persisted to the database and resets on restart. The first check runs shortly after startup, then again every `BG_UPDATE_CHECK_INTERVAL_HOURS`.
 

@@ -2,10 +2,32 @@
 	"use strict";
 
 	// Drop screenshots that fail to load so the placeholder behind them shows
+	// A themed screenshot that fails hands over to its counterpart for the other theme
+	const dropImage = (image) => {
+		const frame = image.parentElement;
+		image.remove();
+		if (!frame) return;
+		const remaining = frame.querySelectorAll("img");
+		if (remaining.length === 1) remaining[0].classList.remove("theme-dark-only", "theme-light-only");
+	};
 	document.querySelectorAll("img[data-remove-on-error]").forEach((image) => {
-		if (image.complete && image.naturalWidth === 0) image.remove();
-		else image.addEventListener("error", () => image.remove(), { once: true });
+		if (image.complete && image.naturalWidth === 0) dropImage(image);
+		else image.addEventListener("error", () => dropImage(image), { once: true });
 	});
+
+	// Theme switch
+	const themeButtons = document.querySelectorAll("[data-theme-choice]");
+	const syncThemeButtons = () => {
+		const choice = document.documentElement.dataset.themeChoice || "auto";
+		themeButtons.forEach((button) => button.setAttribute("aria-pressed", button.dataset.themeChoice === choice ? "true" : "false"));
+	};
+	themeButtons.forEach((button) => {
+		button.addEventListener("click", () => {
+			if (window.burrowgateTheme) window.burrowgateTheme.set(button.dataset.themeChoice);
+			syncThemeButtons();
+		});
+	});
+	syncThemeButtons();
 
 	// Mobile nav toggle
 	const navToggle = document.querySelector(".nav-toggle");
@@ -14,6 +36,11 @@
 		navToggle.addEventListener("click", () => {
 			const open = navPanel.classList.toggle("open");
 			navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+		});
+		document.addEventListener("keydown", (e) => {
+			if (e.key !== "Escape" || !navPanel.classList.contains("open")) return;
+			navPanel.classList.remove("open");
+			navToggle.setAttribute("aria-expanded", "false");
 		});
 		navPanel.querySelectorAll("a").forEach((link) => {
 			link.addEventListener("click", () => {
@@ -68,7 +95,7 @@
 		const closeLightbox = () => {
 			lightbox.classList.remove("open");
 			document.body.style.overflow = "";
-			img.src = "";
+			img.removeAttribute("src");
 		};
 
 		document.querySelectorAll("[data-lightbox-trigger]").forEach((trigger) => {
@@ -98,8 +125,7 @@
 				chip.classList.add("active");
 				const category = chip.getAttribute("data-filter");
 				cards.forEach((card) => {
-					const match = category === "all" || card.getAttribute("data-category") === category;
-					card.style.display = match ? "" : "none";
+					card.hidden = category !== "all" && card.getAttribute("data-category") !== category;
 				});
 			});
 		});

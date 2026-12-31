@@ -1,10 +1,12 @@
+import { showToast as toast } from "./ui/toast.js";
+import { confirmAction } from "./ui/confirm.js";
 export const byId = (id) => document.getElementById(id);
 
 export const escapeHtml = (value) =>
 	String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 
 export function setTableLoading(id, columns) {
-	byId(id).innerHTML = `<tr><td colspan="${columns}" class="empty-cell"><span class="spinner"></span> Loading...</td></tr>`;
+	byId(id).innerHTML = `<tr><td colspan="${columns}" class="empty-cell"><span class="spinner"></span> Loading</td></tr>`;
 }
 
 export function setTableError(id, columns, error) {
@@ -18,16 +20,12 @@ export function setPendingDurabilityWarning(value) {
 }
 
 export function showToast(message, kind = "ok") {
-	const toast = byId("toast");
 	if (kind === "ok" && pendingDurabilityWarning) {
-		message = `${message} Not yet confirmed durable on a majority of cluster members - will retry.`;
+		message = `${message} Not yet confirmed durable on a majority of cluster members. It will be retried.`;
 		kind = "warn";
 	}
 	pendingDurabilityWarning = false;
-	toast.textContent = message;
-	toast.className = `toast ${kind}`;
-	clearTimeout(showToast.timer);
-	showToast.timer = setTimeout(() => toast.classList.add("hidden"), 3_500);
+	toast(message, kind);
 }
 
 export async function runWithButton(button, task) {
@@ -162,7 +160,7 @@ export function createUsersController({ api }) {
 
 	async function clearAllowedIps(button) {
 		const user = usersData.items.find((item) => item.id === button.dataset.userClearAllowedIps);
-		if (!confirm(`Clear the IP allowlist for ${user?.username ?? "this user"}? They will be able to sign in from any IP address.`)) return;
+		if (!(await confirmAction(`Clear the IP allowlist for ${user?.username ?? "this user"}? They will be able to sign in from any IP address.`))) return;
 		await runWithButton(button, async () => {
 			await api(`/users/${encodeURIComponent(button.dataset.userClearAllowedIps)}/allowed-ips`, { method: "DELETE" });
 			showToast("IP allowlist cleared.");
@@ -188,7 +186,7 @@ export function createApiTokensController({ api }) {
 					.map(
 						(token) => `<li class="site-list-item api-token-item">
 			<div class="site-list-title"><strong>${escapeHtml(token.name)}</strong><span class="badge ${token.scope === "full" ? "warn" : ""}">${token.scope === "full" ? "Full access" : "Read only"}</span></div>
-			<div class="site-list-meta"><span>${escapeHtml(token.prefix)}…</span><span>Created ${new Date(token.createdAt).toLocaleDateString()}</span><span>${token.expiresAt ? `${token.expiresAt <= Date.now() ? "Expired" : "Expires"} ${new Date(token.expiresAt).toLocaleDateString()}` : "Never expires"}</span></div>
+			<div class="site-list-meta"><span>${escapeHtml(token.prefix)}...</span><span>Created ${new Date(token.createdAt).toLocaleDateString()}</span><span>${token.expiresAt ? `${token.expiresAt <= Date.now() ? "Expired" : "Expires"} ${new Date(token.expiresAt).toLocaleDateString()}` : "Never expires"}</span></div>
 			<div class="site-list-actions"><button class="button danger compact" type="button" data-api-token-revoke="${escapeHtml(token.id)}">Revoke</button></div>
 		</li>`,
 					)
@@ -322,7 +320,7 @@ const SEARCH_SYNTAX = [
 	["user:*  /  -user:*", "Field has a value / field is empty"],
 	["status:>=500  status:4xx", "Number comparisons and ranges such as 400..499"],
 	["path:(/a OR /b)", "Several values for one field"],
-	["a OR (b AND NOT c)", "Boolean logic; terms side by side are ANDed"],
+	["a OR (b AND NOT c)", "Boolean logic. Terms side by side are ANDed"],
 	['path:"/a b"', "Quotes keep spaces and turn wildcards off"],
 ];
 
@@ -373,7 +371,7 @@ export function enhanceSearchInput(inputId, schemaId) {
 		const open = panel.classList.toggle("hidden") === false;
 		button.setAttribute("aria-expanded", String(open));
 		if (open && !panel.dataset.loaded) {
-			panel.innerHTML = '<p class="muted"><span class="spinner"></span> Loading...</p>';
+			panel.innerHTML = '<p class="muted"><span class="spinner"></span> Loading</p>';
 			panel.innerHTML = searchHelpHtml((await loadSearchCatalog()).get(schemaId));
 			panel.dataset.loaded = "1";
 		}
@@ -432,3 +430,23 @@ document.addEventListener("click", (event) => {
 	addSearchClause(button.dataset.searchTarget, clause);
 	button.dispatchEvent(new CustomEvent("search-clause-added", { bubbles: true, detail: { clause } }));
 });
+
+export function placeAnalytics(panelFirst) {
+	const analytics = document.getElementById("analytics");
+	const panels = document.querySelectorAll(".content > .tab-panel");
+	if (!analytics || panels.length === 0) return;
+	if (panelFirst) panels[panels.length - 1].after(analytics);
+	else panels[0].before(analytics);
+}
+
+export function rememberTab(name) {
+	if (window.location.hash.slice(1) !== name) history.replaceState(null, "", `#${name}`);
+	const bar = document.querySelector(".content > .tabs");
+	const tab = bar?.querySelector(".tab.active");
+	if (bar && tab) bar.scrollTo({ left: tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2 });
+}
+
+export function requestedTab(names) {
+	const name = window.location.hash.slice(1);
+	return names.includes(name) ? name : null;
+}

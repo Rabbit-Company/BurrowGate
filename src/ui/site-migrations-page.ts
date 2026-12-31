@@ -1,4 +1,4 @@
-import { APP_VERSION, dashboardSwitchNav, escapeHtml, page, tablerIcon } from "./layout.ts";
+import { dashboardPage } from "./dashboard-shell.ts";
 
 const CONFIRM_FIELDS = (prefix: string) => `
       <div class="site-form-grid">
@@ -8,14 +8,11 @@ const CONFIRM_FIELDS = (prefix: string) => `
       </div>`;
 
 export function siteMigrationsPage(): string {
-	return page(
-		"Migrations",
-		`<main class="shell dashboard-shell">
-<header class="row between responsive dashboard-header">
-  <div><div class="brand"><span class="mark"></span> BurrowGate<span class="version-tag">v${escapeHtml(APP_VERSION)}</span></div>${dashboardSwitchNav("migrations")}<p class="muted header-subtitle">Move sites, with their certificates, rules and traffic history, from one BurrowGate to another</p></div>
-  <div class="dashboard-controls"><div class="row dashboard-actions"><button id="refreshDashboard" class="button secondary icon-button" type="button" aria-label="Refresh" title="Refresh">${tablerIcon("refresh")}</button><button id="logout" class="button secondary icon-button" type="button" aria-label="Log out" title="Log out">${tablerIcon("logout")}</button></div></div>
-</header>
-
+	return dashboardPage({
+		active: "migrations",
+		title: "Migrations",
+		subtitle: `Move sites, with their certificates, rules and traffic history, from one BurrowGate to another`,
+		content: `
 <section class="card firewall-section">
   <div class="pad section-heading"><div><h2>How it works</h2>
   <ol class="muted">
@@ -28,12 +25,12 @@ export function siteMigrationsPage(): string {
 
 <section class="card firewall-section">
   <div class="pad section-heading"><div><h2>Arrived from another BurrowGate</h2><p class="muted">Offers that are not accepted within 24 hours are deleted.</p></div></div>
-  <div id="offerList" class="pad"><p class="muted">Nothing has arrived.</p></div>
+  <div id="offerList" class="pad"><p class="empty-block"><strong>Nothing has arrived</strong>Sites sent from another BurrowGate appear here for review.</p></div>
 </section>
 
 <section class="card firewall-section">
   <div class="pad section-heading"><div><h2>Receive sites</h2><p class="muted">A code lets one other BurrowGate send sites to this one. Treat it like a password until it is used.</p></div><button id="requestCreate" class="button" type="button">Create migration code</button></div>
-  <div class="table-wrap"><table class="table"><thead><tr><th>Created</th><th>By</th><th>Address</th><th>State</th><th></th></tr></thead><tbody id="requestRows"><tr><td colspan="5" class="empty-cell">No migration codes.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>Created</th><th>By</th><th>Address</th><th>State</th><th></th></tr></thead><tbody id="requestRows"><tr><td colspan="5" class="empty-cell"><strong>No migration codes</strong>Create one here, then enter it on the BurrowGate that sends the sites.</td></tr></tbody></table></div>
 </section>
 
 <section class="card firewall-section">
@@ -62,7 +59,7 @@ export function siteMigrationsPage(): string {
     <div class="modal-header"><h2>Send sites to another BurrowGate</h2><button class="button secondary icon-button modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
     <div class="modal-body">
       <div id="sendForm">
-        <label><span>Migration code from the receiving BurrowGate</span><textarea id="sendCode" class="input mono" rows="4" autocomplete="off" placeholder="bgmig1...."></textarea></label>
+        <label><span>Migration code from the receiving BurrowGate</span><textarea id="sendCode" class="input mono" rows="4" autocomplete="off" placeholder="Paste the migration code"></textarea></label>
         <div><span>Sites</span><div id="sendSites" class="check-row-list"></div></div>
         <label class="check-row"><input id="sendHistory" type="checkbox" checked> <span>Include traffic history (requests, bandwidth, latency, certificate events)</span></label>
         ${CONFIRM_FIELDS("send")}
@@ -90,7 +87,7 @@ export function siteMigrationsPage(): string {
     </div>
   </div>
 </div>
-
-<div id="toast" class="toast hidden" role="status"></div></main><script type="module" src="/_burrowgate/static/site-migrations-admin.js"></script><script src="/_burrowgate/static/update-check.js"></script>`,
-	);
+`,
+		module: "site-migrations-admin.js",
+	});
 }

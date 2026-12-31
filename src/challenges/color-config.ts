@@ -5,7 +5,7 @@ export function hexColorConfig(config: Record<string, unknown>, key: string, fal
 	const value = config[key];
 	if (value === undefined) return fallback;
 	if (typeof value !== "string" || !HEX_COLOR_PATTERN.test(value)) {
-		throw new Error(`${key} must be a 6-digit hex color (e.g. #7c3aed)`);
+		throw new Error(`${key} must be a 6-digit hex color (e.g. #2563eb)`);
 	}
 	return value;
 }

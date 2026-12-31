@@ -128,7 +128,7 @@ describe("traceProvider", () => {
 		expect(material.publicData.trackColor).toBe("#1e293b");
 		expect(material.publicData.targetColor).toBe("#ff4d4d");
 		expect(material.publicData.trailColor).toBe("#22d3ee");
-		expect(material.publicData.ballColor).toBe("#7c3aed");
+		expect(material.publicData.ballColor).toBe("#2563eb");
 		expect(material.publicData.backgroundColor).toBe("#0b1220");
 	});
 

@@ -1,0 +1,16 @@
+.fingerprint {
+	font-size: 1.4rem;
+	letter-spacing: 0.08em;
+	text-align: center;
+}
+
+.migration-offer {
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 1rem;
+	margin-bottom: 1rem;
+}
+
+.migration-offer ul {
+	margin: 0.4rem 0;
+}

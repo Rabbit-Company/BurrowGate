@@ -88,8 +88,8 @@
 	const TICK_MS = Number(challenge.publicData.tickMs) || 150;
 	const backgroundColor = challenge.publicData.backgroundColor || "#0b1220";
 	const appleColor = challenge.publicData.appleColor || "#22d3ee";
-	const snakeColor = challenge.publicData.snakeColor || "#7c3aed";
-	const snakeHeadColor = challenge.publicData.snakeHeadColor || "#a78bfa";
+	const snakeColor = challenge.publicData.snakeColor || "#2563eb";
+	const snakeHeadColor = challenge.publicData.snakeHeadColor || "#60a5fa";
 	const rng = mulberry32(seed);
 	const cells = shuffledCells(gridSize, rng);
 	const firstApple = nextApplePosition(cells, 0, new Set(initialBody(gridSize)));
@@ -206,7 +206,7 @@
 		".bg-snake-dpad button,.bg-snake-restart{min-height:44px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:rgba(15,23,42,.9);color:#e5e7eb;font-size:18px;cursor:pointer}" +
 		".bg-snake-dpad button{min-width:44px}" +
 		".bg-snake-restart{padding:10px 28px}" +
-		".bg-snake-dpad button:active,.bg-snake-restart:active{background:rgba(139,92,246,.35)}" +
+		".bg-snake-dpad button:active,.bg-snake-restart:active{background:rgba(59,130,246,.35)}" +
 		"@media (max-width:520px){.bg-snake-dpad button,.bg-snake-restart{min-height:64px;font-size:26px}.bg-snake-dpad button{min-width:64px}.bg-snake-restart{padding:14px 36px}.bg-snake-dpad,.bg-snake-dpad-row{gap:10px}}";
 	document.head.appendChild(style);
 
