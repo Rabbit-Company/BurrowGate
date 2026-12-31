@@ -52,6 +52,7 @@ import {
 	requireAdministrator,
 	requireLevel,
 	resolveRequestAdmin,
+	siteAccessLevel,
 	streamAccessLevel,
 	type AuthenticatedAdmin,
 } from "../services/admin-permission-service.ts";
@@ -259,6 +260,25 @@ function certificateView(certificate: Awaited<ReturnType<typeof repository.strea
 	};
 }
 
+async function certificatesAvailableTo(user: AuthenticatedAdmin, streams: StreamRecord[]) {
+	const options = await repository.streamCertificateOptions();
+	if (isAdministrator(user)) return options;
+	const attached = new Set(streams.map((stream) => stream.certificate_id));
+	const managed = new Map<string, boolean>();
+	const available: typeof options = [];
+	for (const option of options) {
+		if (!managed.has(option.site_id)) managed.set(option.site_id, (await siteAccessLevel(user, option.site_id)) === "manager");
+		if (managed.get(option.site_id) || attached.has(option.id)) available.push(option);
+	}
+	return available;
+}
+
+async function certificateChangeDenied(user: AuthenticatedAdmin, previous: StreamRecord, candidate: StreamRecord): Promise<Response | null> {
+	if (!candidate.certificate_id || candidate.certificate_id === previous.certificate_id || isAdministrator(user)) return null;
+	const certificate = await repository.certificateById(candidate.certificate_id);
+	return requireLevel(certificate ? await siteAccessLevel(user, certificate.site_id) : "none", "manage");
+}
+
 async function saveAndActivate(stream: StreamRecord, previous?: StreamRecord): Promise<void> {
 	await repository.saveStream(stream);
 	try {
@@ -316,7 +336,7 @@ export function registerStreamAdminRoutes(app: Web<any>): void {
 					streams.map((stream) => stream.id),
 				)
 			).map(pendingChangeView),
-			certificates: (await repository.streamCertificateOptions()).map(certificateView),
+			certificates: (await certificatesAvailableTo(user, streams)).map(certificateView),
 			statuses: streamProxyManager.statusesView(),
 			networkPrivacyCategories: networkPrivacyCategoryCatalog(),
 			defaults: {
@@ -368,6 +388,8 @@ export function registerStreamAdminRoutes(app: Web<any>): void {
 		try {
 			const payload = await body(ctx.req);
 			const candidate = await buildStream(payload, previous);
+			const certificateDenied = await certificateChangeDenied(user, previous, candidate);
+			if (certificateDenied) return certificateDenied;
 			const restartRequired = streamRestartDiffers(previous, candidate);
 			const applyAt = parseScheduleTime((payload as StreamInput).effectiveAt);
 			if (restartRequired && applyAt) {

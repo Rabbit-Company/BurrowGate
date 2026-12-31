@@ -400,3 +400,6 @@ export function adminCookieName(secure: boolean): string {
 
 export const visitorCookieNames = ["__Host-bg_session", "bg_session"] as const;
 export const adminCookieNames = ["__Host-bg_admin", "bg_admin"] as const;
+export const adminPendingCookieName = "bg_admin_pending";
+export const adminSsoBindingCookieName = "bg_admin_sso";
+export const dashboardCookieNames = [...adminCookieNames, adminPendingCookieName, adminSsoBindingCookieName] as const;

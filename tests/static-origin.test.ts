@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolveHttpPolicy } from "../src/services/http-policy-service.ts";
 import { serveStaticOrigin } from "../src/services/static-origin-service.ts";
@@ -113,6 +113,27 @@ describe("serveStaticOrigin", () => {
 	test("rejects path traversal outside the static root", async () => {
 		const response = await serveStaticOrigin(new Request("https://example.com/../../../../etc/passwd"), site, makeOrigin(), "203.0.113.1", null, httpPolicy);
 		expect(response.status).toBe(404);
+	});
+
+	test("never follows an index file name out of the static root", async () => {
+		const outside = `${root}-outside.txt`;
+		await writeFile(outside, "outside the root");
+		try {
+			for (const [path, indexFile] of [
+				["/", `../${basename(outside)}`],
+				["/sub/", `../../${basename(outside)}`],
+				["/", outside],
+			] as const) {
+				const origin = makeOrigin({ static_index_file: indexFile });
+				const response = await serveStaticOrigin(new Request(`https://example.com${path}`), site, origin, "203.0.113.1", null, httpPolicy);
+				expect(response.status, indexFile).toBe(404);
+			}
+			const inside = makeOrigin({ static_index_file: "report.html" });
+			const response = await serveStaticOrigin(new Request("https://example.com/"), site, inside, "203.0.113.1", null, httpPolicy);
+			expect(await response.text()).toBe("<html>report</html>");
+		} finally {
+			await rm(outside, { force: true });
+		}
 	});
 
 	test("rejects an encoded traversal attempt", async () => {

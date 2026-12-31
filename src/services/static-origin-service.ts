@@ -40,7 +40,8 @@ async function resolveStaticFile(root: string, urlPath: string, indexFile: strin
 		return null;
 	}
 
-	const indexPath = join(candidate, indexFile);
+	const indexPath = normalize(join(candidate, indexFile));
+	if (!indexPath.startsWith(root + sep)) return null;
 	try {
 		const indexInfo = await stat(indexPath);
 		return indexInfo.isFile() ? { path: indexPath, stats: indexInfo } : null;

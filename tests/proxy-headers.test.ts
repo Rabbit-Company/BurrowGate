@@ -48,6 +48,38 @@ describe("reverse-proxy authority headers", () => {
 		expect(headers.get("x-forwarded-port")).toBe("8443");
 	});
 
+	test("keeps dashboard and visitor session cookies away from the origin", async () => {
+		const gatewayCookies = [
+			"__Host-bg_admin=admin-session-token",
+			"bg_admin=admin-session-token",
+			"bg_admin_pending=pending-login-token",
+			"bg_admin_sso=sso-binding",
+			"__Host-bg_session=visitor-session-token",
+			"bg_session=visitor-session-token",
+		];
+		for (const upstream of [upstreamHeaders, websocketUpstreamHeaders]) {
+			const mixed = await upstream(
+				new Request("https://example.com/", { headers: { cookie: ["theme=dark", ...gatewayCookies, "cart=42"].join("; ") } }),
+				site,
+				"203.0.113.11",
+				null,
+				"allowlisted",
+				"https",
+			);
+			expect(mixed.get("cookie")).toBe("theme=dark; cart=42");
+
+			const onlyGateway = await upstream(
+				new Request("https://example.com/", { headers: { cookie: gatewayCookies.join("; ") } }),
+				site,
+				"203.0.113.11",
+				null,
+				"allowlisted",
+				"https",
+			);
+			expect(onlyGateway.has("cookie")).toBe(false);
+		}
+	});
+
 	test("forwards BurrowGate's own request ID upstream and ignores a client-supplied one", async () => {
 		const request = new Request("https://example.com/", {
 			headers: { host: "example.com", "x-burrowgate-request-id": "attacker-controlled" },

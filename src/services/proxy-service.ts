@@ -1,4 +1,4 @@
-import { config, requestTransport, visitorCookieNames, type RequestTransport } from "../config.ts";
+import { config, dashboardCookieNames, requestTransport, visitorCookieNames, type RequestTransport } from "../config.ts";
 import type { AccessSessionRecord, SiteOriginRecord, SiteRecord } from "../types.ts";
 
 export type OriginAccessStatus = "verified" | "allowlisted" | "bypass";
@@ -99,6 +99,7 @@ export async function upstreamHeaders(
 	let cookie = headers.get("cookie");
 	for (const name of visitorCookieNames) cookie = removeCookieFromHeader(cookie, name);
 	for (const name of accessIdentityCookieNames) cookie = removeCookieFromHeader(cookie, name);
+	for (const name of dashboardCookieNames) cookie = removeCookieFromHeader(cookie, name);
 	if (sendUsernameToUpstream && authenticatedUsername && session) {
 		const identity = await accessIdentityCookieValues(site, session, authenticatedUsername);
 		cookie = setCookieInHeader(cookie, accessIdentityCookieNames[0], identity.username);
@@ -246,7 +247,7 @@ async function upstreamRequestBody(
 			body,
 			bufferedBytes: body.byteLength,
 			limitState,
-			capturedRequestBody: Promise.resolve(captureBufferedBody(body, contentType, captureMaxBytes, contentEncoding, captureContentTypes)),
+			capturedRequestBody: captureBufferedBody(body, contentType, captureMaxBytes, contentEncoding, captureContentTypes),
 		};
 	}
 

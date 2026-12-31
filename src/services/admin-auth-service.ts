@@ -1,4 +1,4 @@
-import { config, cookieCanBeIssuedForRequest, secureCookieForRequest } from "../config.ts";
+import { adminPendingCookieName, config, cookieCanBeIssuedForRequest, secureCookieForRequest } from "../config.ts";
 import { repository } from "../db/repository.ts";
 import type { AdminUserRecord } from "../types.ts";
 import { parseCookies, serializeCookie } from "../utils/cookies.ts";
@@ -17,7 +17,7 @@ interface PendingLogin {
 	expiresAt: number;
 }
 
-const PENDING_COOKIE = "bg_admin_pending";
+const PENDING_COOKIE = adminPendingCookieName;
 const PENDING_SWEEP_INTERVAL_MS = 30_000;
 const pendingLogins = new Map<string, PendingLogin>();
 let lastPendingSweepAt = 0;
@@ -93,16 +93,17 @@ export async function authenticateAdminPassword(
 	return { user, retryAfterSeconds: 0 };
 }
 
-export function twoFactorAttemptRetryAfterSeconds(pendingToken: string): number {
-	return twoFactorFailures.status([`pending:${pendingToken}`], Date.now());
+export function claimTwoFactorAttempt(subject: string): number {
+	const now = Date.now();
+	const keys = [`subject:${subject}`];
+	const retryAfterSeconds = twoFactorFailures.status(keys, now);
+	if (retryAfterSeconds > 0) return retryAfterSeconds;
+	twoFactorFailures.record(keys, now);
+	return 0;
 }
 
-export function recordTwoFactorFailure(pendingToken: string): void {
-	twoFactorFailures.record([`pending:${pendingToken}`], Date.now());
-}
-
-export function clearTwoFactorFailures(pendingToken: string): void {
-	twoFactorFailures.clear([`pending:${pendingToken}`]);
+export function clearTwoFactorFailures(subject: string): void {
+	twoFactorFailures.clear([`subject:${subject}`]);
 }
 
 export function beginPendingLogin(mode: PendingLoginMode, userId: string): string {

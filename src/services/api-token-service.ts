@@ -1,7 +1,7 @@
 import { repository } from "../db/repository.ts";
 import type { ApiTokenRecord } from "../types.ts";
 import { randomId, randomToken, sha256Hex } from "../utils/crypto.ts";
-import { jsonResponse } from "../utils/http.ts";
+import { jsonResponse, routedPath } from "../utils/http.ts";
 import type { AuthenticatedAdmin } from "./admin-permission-service.ts";
 
 export class ApiTokenValidationError extends Error {}
@@ -68,7 +68,7 @@ export function hasFullAccessTokenCredential(request: Request): boolean {
 
 export function fullAccessTokenBoundaryResponse(request: Request): Response | null {
 	if (!hasFullAccessTokenCredential(request)) return null;
-	const path = new URL(request.url).pathname;
+	const path = routedPath(request);
 	if (path === "/_burrowgate/api/admin" || path.startsWith("/_burrowgate/api/admin/")) return null;
 	const result = jsonResponse({ error: "Full-access API tokens are only accepted by the admin API" }, 403);
 	result.headers.set("cache-control", "no-store");

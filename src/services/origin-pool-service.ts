@@ -81,6 +81,16 @@ function resolveJailedPath(raw: string): string {
 	return resolved;
 }
 
+/** Whether an already-stored static root still lies inside config.staticSites.rootDirectory. Used for rows that arrive without passing normalizeStaticRoot. */
+export function staticRootIsJailed(storedRoot: string): boolean {
+	if (!storedRoot) return false;
+	try {
+		return resolveJailedPath(storedRoot) === resolve(storedRoot);
+	} catch {
+		return false;
+	}
+}
+
 /** The resolved, absolute path is what gets stored - request-time serving re-validates against it. */
 export function normalizeStaticRoot(value: unknown, fallback?: string): string {
 	const raw = requiredString(value, fallback, "Static root", 1_024);

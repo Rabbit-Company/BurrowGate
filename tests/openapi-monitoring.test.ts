@@ -91,6 +91,7 @@ describe("OpenAPI monitoring document", () => {
 
 	test("the document is not writable", async () => {
 		const response = await app.handle(new Request(URL_PATH, { method: "POST", headers }));
-		expect(response.status).toBe(404);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ error: "Monitoring API tokens are read-only" });
 	});
 });

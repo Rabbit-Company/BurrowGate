@@ -85,8 +85,8 @@ export const RULESET_LIMITS = {
 	maxTransforms: 8,
 	/** Applied to every extracted field before transforms (mirrors the original `bounded`). */
 	maxFieldLength: 16_384,
-	/** Tighter bound for header values. */
-	headerMaxFieldLength: 512,
+	/** Bound for header values. Kept as long as any other field so a payload cannot hide behind padding. */
+	headerMaxFieldLength: 16_384,
 } as const;
 
 /** g and y are rejected on purpose: a global/sticky RegExp carries lastIndex state and makes `.test()` non-idempotent across requests. */

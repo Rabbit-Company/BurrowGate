@@ -147,7 +147,7 @@ function requiredString(value: unknown, label: string, maximum: number): string 
 	return result;
 }
 
-function normalizePublicHost(value: unknown): string {
+export function normalizePublicHost(value: unknown): string {
 	const raw = requiredString(value, "Public host", 255);
 	if (raw.includes("://")) throw new Error("Public host must not include a URL scheme");
 	let parsed: URL;

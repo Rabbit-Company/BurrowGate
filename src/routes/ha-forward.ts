@@ -15,7 +15,10 @@ export function forwardedByReplica(request: Request): boolean {
 }
 
 async function forwardRequestToPrimary(request: Request, timeoutMs = 10_000): Promise<Response> {
-	const target = new URL(new URL(request.url).pathname + new URL(request.url).search, config.ha.primaryAdminUrl!);
+	const source = new URL(request.url);
+	const target = new URL(config.ha.primaryAdminUrl!);
+	target.pathname = source.pathname;
+	target.search = source.search;
 	const headers = new Headers();
 	for (const name of FORWARDED_HEADERS) {
 		const value = request.headers.get(name);

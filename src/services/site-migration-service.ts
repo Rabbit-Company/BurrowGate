@@ -39,13 +39,16 @@ import { Logger } from "../logger.ts";
 import type { AdminUserRecord, SiteMigrationOfferRecord, SiteMigrationRequestRecord } from "../types.ts";
 import { APP_VERSION } from "../ui/layout.ts";
 import { fromBase64Url, hmacSha256Hex, randomId, sha256Bytes, sha256Hex, timingSafeEqualText, toBase64Url, toHex } from "../utils/crypto.ts";
-import { authenticateAdminPassword, clearTwoFactorFailures, recordTwoFactorFailure, twoFactorAttemptRetryAfterSeconds } from "./admin-auth-service.ts";
+import { parseCidr } from "../utils/ip.ts";
+import { authenticateAdminPassword, claimTwoFactorAttempt, clearTwoFactorFailures } from "./admin-auth-service.ts";
 import { invalidateAllNetworkPolicy } from "./ip-rule-service.ts";
 import { loadBalancer } from "./load-balancer-service.ts";
 import { originHealthManager } from "./origin-health-service.ts";
+import { staticIndexFile, staticRootIsJailed } from "./origin-pool-service.ts";
 import { invalidateAllRouteNetworkPolicy } from "./route-ip-rule-service.ts";
 import { invalidateAllRoutePolicyCache } from "./route-policy-service.ts";
 import { decryptBytesAtRest, decryptSecret, encryptBytesAtRest, encryptSecret, isEncryptedSecret } from "./secret-encryption-service.ts";
+import { normalizePublicHost } from "./site-service.ts";
 import { staticAssetCache } from "./static-cache-service.ts";
 import { requestTlsReload } from "./tls-listener-service.ts";
 import { normalizeRecoveryCode, verifyCode as verifyTotpCode } from "./totp-service.ts";
@@ -105,7 +108,7 @@ export async function confirmMigrationAdministrator(user: AdminUserRecord, input
 	if (!password.user || password.user.id !== user.id) throw new SiteMigrationError("The password is incorrect", 401);
 
 	const throttleKey = `site-migration:${user.id}`;
-	const retryAfter = twoFactorAttemptRetryAfterSeconds(throttleKey);
+	const retryAfter = claimTwoFactorAttempt(throttleKey);
 	if (retryAfter > 0) throw new SiteMigrationError(`Too many failed attempts. Try again in ${retryAfter} seconds.`, 429);
 
 	const code = String(input.code ?? "").trim();
@@ -118,10 +121,7 @@ export async function confirmMigrationAdministrator(user: AdminUserRecord, input
 	} else if (!user.totp_secret_encrypted && (await repository.unusedAdminRecoveryCodeCount(user.id)) === 0) {
 		throw new SiteMigrationError("Turn on two-factor sign-in for this account before migrating sites", 403);
 	}
-	if (!valid) {
-		recordTwoFactorFailure(throttleKey);
-		throw new SiteMigrationError("The two-factor code is incorrect", 401);
-	}
+	if (!valid) throw new SiteMigrationError("The two-factor code is incorrect", 401);
 	clearTwoFactorFailures(throttleKey);
 }
 
@@ -563,6 +563,68 @@ function rowsOf(value: unknown, label: string): Rows {
  * route to a site that already exists here, and shared records are only
  * accepted when a migrated row refers to them.
  */
+function assertMigratedOrigin(row: Record<string, unknown>, siteId: string): void {
+	const type = row.origin_type ?? "proxy";
+	const target = typeof row.origin_url === "string" ? row.origin_url : "";
+	const indexFile = row.static_index_file;
+	if (indexFile !== undefined && indexFile !== null) {
+		let accepted: string | null = null;
+		try {
+			accepted = typeof indexFile === "string" ? staticIndexFile(indexFile, null) : null;
+		} catch {}
+		if (accepted !== indexFile) {
+			throw new SiteMigrationError(`Site ${siteId} names an index file this BurrowGate cannot use: ${String(indexFile).slice(0, 200) || "(empty)"}`);
+		}
+	}
+	if (type === "static") {
+		if (!staticRootIsJailed(target)) {
+			throw new SiteMigrationError(
+				`Site ${siteId} serves files from ${target.slice(0, 200) || "an unnamed folder"}, which is outside this BurrowGate's static site folder`,
+			);
+		}
+		return;
+	}
+	let protocol = "";
+	try {
+		protocol = new URL(target).protocol;
+	} catch {}
+	if (type !== "proxy" || !["http:", "https:"].includes(protocol)) {
+		throw new SiteMigrationError(`Site ${siteId} has an origin this BurrowGate cannot use: ${target.slice(0, 200) || "(empty)"}`);
+	}
+}
+
+/**
+ * Rows are imported as written, so anything the dashboard would refuse on a
+ * normal save has to be refused here: where an origin points, what a network
+ * rule matches, and which host the site answers on.
+ */
+function assertMigratedSiteContent(site: SiteMigrationBundle["sites"][number]): void {
+	const siteRow = site.config.sites![0]!;
+	let normalizedHost: string | null = null;
+	try {
+		normalizedHost = normalizePublicHost(siteRow.public_host);
+	} catch {}
+	if (normalizedHost === null || normalizedHost !== siteRow.public_host) {
+		throw new SiteMigrationError(`Site ${site.id} has a public host this BurrowGate cannot use: ${String(siteRow.public_host ?? "").slice(0, 200)}`);
+	}
+	if (siteRow.origin_url !== undefined && siteRow.origin_url !== null) assertMigratedOrigin(siteRow, site.id);
+	for (const row of site.config.site_origins ?? []) assertMigratedOrigin(row, site.id);
+	for (const row of [...(site.config.ip_rules ?? []), ...(site.config.route_ip_rules ?? [])]) {
+		if (typeof row.network_cidr !== "string" || !parseCidr(row.network_cidr)) {
+			throw new SiteMigrationError(`Site ${site.id} has a network rule that is not a valid address or range: ${String(row.network_cidr ?? "").slice(0, 80)}`);
+		}
+	}
+	for (const row of site.config.site_tls_settings ?? []) {
+		const directory = row.acme_directory_url;
+		if (directory === null || directory === undefined || directory === "") continue;
+		let protocol = "";
+		try {
+			protocol = new URL(String(directory)).protocol;
+		} catch {}
+		if (protocol !== "https:") throw new SiteMigrationError(`Site ${site.id} has a certificate authority address that is not an https:// URL`);
+	}
+}
+
 export function validateBundle(value: unknown): SiteMigrationBundle {
 	const bundle = value as SiteMigrationBundle;
 	if (!bundle || typeof bundle !== "object" || bundle.format !== BUNDLE_FORMAT) throw new SiteMigrationError("This is not BurrowGate site migration data");
@@ -604,6 +666,7 @@ export function validateBundle(value: unknown): SiteMigrationBundle {
 				}
 			}
 		}
+		assertMigratedSiteContent(site);
 		for (const row of site.config.site_tls_settings ?? []) if (typeof row.acme_dns_provider_id === "string") dnsProviderIds.add(row.acme_dns_provider_id);
 		for (const row of [...(site.config.site_access_users ?? []), ...(site.config.access_webauthn_credentials ?? [])]) {
 			if (typeof row.user_id === "string") accessUserIds.add(row.user_id);

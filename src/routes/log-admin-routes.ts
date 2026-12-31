@@ -1,16 +1,25 @@
 import type { Web } from "@rabbit-company/web";
 import { Logger } from "../logger.ts";
 import { resolveRequestAdmin, requireAdministrator, type AuthenticatedAdmin } from "../services/admin-permission-service.ts";
+import { isFullAccessTokenRequest } from "../services/api-token-service.ts";
 import { dailyFileLogs, type FileLogSettings, type LogLevelName } from "../services/daily-file-log-service.ts";
 import { getAdminSession } from "../services/session-service.ts";
 import { logPage } from "../ui/log-page.ts";
-import { htmlResponse, jsonResponse } from "../utils/http.ts";
+import { htmlResponse, jsonResponse, sameOriginRequest } from "../utils/http.ts";
 import { searchParam } from "./search-param.ts";
 import { logSearchSchema } from "../services/search-schemas.ts";
 
 async function authenticated(request: Request): Promise<AuthenticatedAdmin | Response> {
 	const user = await resolveRequestAdmin(request);
 	return user ?? jsonResponse({ error: "Unauthorized" }, 401);
+}
+
+function mutationGuard(request: Request): Response | null {
+	if (isFullAccessTokenRequest(request)) return null;
+	if (!sameOriginRequest(request) || request.headers.get("x-burrowgate-admin") !== "1") {
+		return jsonResponse({ error: "CSRF validation failed" }, 403);
+	}
+	return null;
 }
 
 export function registerLogAdminRoutes(app: Web<any>): void {
@@ -34,6 +43,8 @@ export function registerLogAdminRoutes(app: Web<any>): void {
 		if (user instanceof Response) return user;
 		const forbidden = requireAdministrator(user);
 		if (forbidden) return forbidden;
+		const csrf = mutationGuard(ctx.req);
+		if (csrf) return csrf;
 		try {
 			const body = await ctx.body<Partial<FileLogSettings>>();
 			const settings = await dailyFileLogs.updateSettings(body);
@@ -95,6 +106,8 @@ export function registerLogAdminRoutes(app: Web<any>): void {
 		if (user instanceof Response) return user;
 		const forbidden = requireAdministrator(user);
 		if (forbidden) return forbidden;
+		const csrf = mutationGuard(ctx.req);
+		if (csrf) return csrf;
 		const name = ctx.params.name ?? "";
 		const deleted = await dailyFileLogs.deleteArchive(name);
 		if (!deleted) return jsonResponse({ error: "Log archive not found" }, 404);

@@ -133,4 +133,44 @@ describe("forwarding verifies the primary's admin URL against the pinned HA cert
 			await rm(tempDir, { recursive: true, force: true });
 		}
 	});
+
+	test("a path spelled with doubled slashes is still sent to the primary and nowhere else", async () => {
+		const tempDir = await mkdtemp(join(tmpdir(), "bg-ha-forward-host-test-"));
+		config.dataDirectory = tempDir;
+		try {
+			const site = (
+				await createSite({ name: "Replica fwd host site", publicHost: `replica-fwd-host-${crypto.randomUUID()}.test`, originUrl: "https://origin.test" })
+			).site;
+			const user = await createAdminUser({ username: `replica-host-${crypto.randomUUID()}`, password: "password123", role: "administrator" }, "test-suite");
+			const { token } = await createApiToken(user.id, { name: "Replica forwarding host", scope: "full" });
+			config.ha.enabled = true;
+			config.ha.role = "replica";
+			config.ha.primaryAdminUrl = "https://primary.internal:8443";
+			await pinPrimaryHaCertificate("pinned-primary-admin-certificate");
+			const targets: URL[] = [];
+			globalThis.fetch = (async (url: unknown) => {
+				targets.push(new URL(String(url)));
+				return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+			}) as unknown as typeof fetch;
+
+			for (const prefix of ["/_burrowgate", "//_burrowgate", "///_burrowgate", "/_burrowgate/"]) {
+				await app.handle(
+					new Request(`http://admin.test${prefix}/api/admin/sites/${site.id}/notification-policy?source=test`, {
+						method: "PUT",
+						headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+						body: JSON.stringify({}),
+					}),
+				);
+			}
+
+			expect(targets.length).toBe(4);
+			for (const target of targets) {
+				expect(target.origin).toBe("https://primary.internal:8443");
+				expect(target.pathname.split("/").filter(Boolean)).toEqual(["_burrowgate", "api", "admin", "sites", site.id, "notification-policy"]);
+				expect(target.search).toBe("?source=test");
+			}
+		} finally {
+			await rm(tempDir, { recursive: true, force: true });
+		}
+	});
 });

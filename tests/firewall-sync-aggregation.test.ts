@@ -50,6 +50,24 @@ describe("filterBannableCidrs", () => {
 		const result = filterBannableCidrs(["10.0.0.5", "198.51.100.5"], []);
 		expect(result).toEqual(["198.51.100.5"]);
 	});
+
+	test("excludes a ban wide enough to contain a whitelisted address", () => {
+		const protectedEntries = [whitelist("203.0.113.7"), whitelist("2001:db8:1::/48")];
+		const result = filterBannableCidrs(
+			["0.0.0.0/0", "203.0.0.0/8", "203.0.113.0/24", "203.0.113.7", "::/0", "2001:db8::/32", "198.51.100.0/24"],
+			protectedEntries,
+		);
+		expect(result).toEqual(["198.51.100.0/24"]);
+	});
+
+	test("excludes a ban wide enough to contain a private range", () => {
+		const result = filterBannableCidrs(["0.0.0.0/0", "8.0.0.0/5", "192.0.0.0/2", "::/0", "fc00::/6", "::ffff:10.0.0.0/104", "8.8.8.0/24", "2001:db8::/32"], []);
+		expect(result).toEqual(["8.8.8.0/24", "2001:db8::/32"]);
+	});
+
+	test("drops a ban that is not a well-formed address or range", () => {
+		expect(filterBannableCidrs(["8.8.8.8/32/extra", "8.8.8.8/", "8.8.8.8/0x10", "8.8.4.4"], [])).toEqual(["8.8.4.4"]);
+	});
 });
 
 describe("filterBannableCidrsDetailed", () => {

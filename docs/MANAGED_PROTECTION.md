@@ -12,6 +12,8 @@ Managed request protection evaluates HTTP requests against a versioned rule set 
 
 The bundled `burrowgate-core` rule set is intentionally small. It detects common traversal, sensitive-file probing, query-string injection, and ambiguous request-framing indicators. It inspects the request target, query parameters, and selected framing headers with bounded input sizes. It does not inspect request bodies and is not a replacement for OWASP CRS.
 
+Inspected values are decoded the way an origin would read them. A percent-encoded sequence that is not valid UTF-8 is decoded byte by byte and does not stop the rest of the value from being decoded. A `+` in a query string is read as a space. Header values are inspected up to 16,384 characters.
+
 Structural limits on request bodies (form field counts, multipart parts, field nesting, blocked multipart fields) are configured as [request limits](REQUEST_LIMITS.md) instead.
 
 ## Review workflow

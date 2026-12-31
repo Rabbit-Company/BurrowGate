@@ -112,6 +112,20 @@ export function safeReturnPath(value: string | null | undefined): string {
 	return value;
 }
 
+function routedSegment(segment: string): string {
+	if (!segment.includes("%")) return segment;
+	try {
+		const decoded = decodeURIComponent(segment);
+		return decoded.includes("/") ? segment : decoded;
+	} catch {
+		return segment;
+	}
+}
+
+export function routedPath(request: Request): string {
+	return `/${new URL(request.url).pathname.split("/").filter(Boolean).map(routedSegment).join("/")}`;
+}
+
 export function normalizeHost(value: string): string {
 	return value.trim().toLowerCase().replace(/\.$/u, "");
 }

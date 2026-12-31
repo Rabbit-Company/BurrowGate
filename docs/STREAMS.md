@@ -43,6 +43,8 @@ Stream certificates reuse active certificates managed by HTTP sites:
 
 Renewing a selected ACME certificate reloads the affected stream listener. A certificate cannot be removed while a stream references it.
 
+An administrator can use any active certificate. A member who manages a stream can attach a certificate only when they also manage the site it belongs to, and the dashboard lists only those certificates plus the ones their streams already use. A certificate an administrator attached stays in place when the member edits other settings.
+
 ## Monitoring
 
 For every TCP connection BurrowGate records the client IP, country, and ASN when the socket opens and closes. It also records upstream failures, disconnect reason, and bytes successfully forwarded in both directions.

@@ -676,16 +676,17 @@ export function consumePendingAccessTwoFactor(sessionId: string): void {
 	pendingAccessTwoFactors.delete(sessionId);
 }
 
-export function accessTwoFactorRetryAfterSeconds(sessionId: string): number {
-	return accessTwoFactorFailures.status([`totp:${sessionId}`], Date.now());
+export function claimAccessTwoFactorAttempt(userId: string): number {
+	const now = Date.now();
+	const keys = [`user:${userId}`];
+	const retryAfterSeconds = accessTwoFactorFailures.status(keys, now);
+	if (retryAfterSeconds > 0) return retryAfterSeconds;
+	accessTwoFactorFailures.record(keys, now);
+	return 0;
 }
 
-export function recordAccessTwoFactorFailure(sessionId: string): void {
-	accessTwoFactorFailures.record([`totp:${sessionId}`], Date.now());
-}
-
-export function clearAccessTwoFactorFailures(sessionId: string): void {
-	accessTwoFactorFailures.clear([`totp:${sessionId}`]);
+export function clearAccessTwoFactorFailures(userId: string): void {
+	accessTwoFactorFailures.clear([`user:${userId}`]);
 }
 
 export async function decryptAccessTotpSecret(user: AccessUserRecord): Promise<string | null> {

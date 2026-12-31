@@ -29,8 +29,37 @@ Examples:
 
 - `/api/**` matches `/api`, `/api/users`, and `/api/v1/users/42`.
 - `/assets/*` matches `/assets/app.js`, but not `/assets/js/app.js`.
+- `/api/**/internal/**` matches `/api/v1/internal` and `/api/v1/v2/internal/keys`.
 
 Queries are not part of route matching.
+
+### Path spelling
+
+A path can be written in several ways that an origin treats as the same resource. BurrowGate matches policies against one reading of the path, so that respelling a path does not move it out from under its policy:
+
+- Percent-encoded characters are decoded. `/%70rivate/report` matches `/private/**`.
+- Repeated slashes are collapsed. `//private/report` matches `/private/**`.
+- `.` and `..` segments are resolved. `/public/../private/report` matches `/private/**`.
+
+This applies to matching and to rate limits scoped by path. The origin still receives the path exactly as the client sent it. Letter case is not changed, so `/Private` and `/private` are different paths.
+
+Three things in a path are read differently by different origins:
+
+- An encoded slash (`%2F`). Many applications keep it inside a single value. Others read it as a separator.
+- An encoded backslash (`%5C`). Windows origins can read it as a separator.
+- A path parameter, which is everything from a `;` to the end of its segment. Java servers such as Tomcat and Jetty drop it before routing, so they serve `/admin;x/users` as `/admin/users`.
+
+For a proxied origin BurrowGate keeps all three as part of their segment. It also works out which policy every other reading would select. The request is refused with HTTP 400 and the `ambiguous_path` error code when any of them would select a different policy. Requests on a site without route policies are never refused for this reason.
+
+A single `*` stops at a separator, so `/packages/*` refuses `/packages/@scope%2Fname`. Use `/packages/**` when a value in the path can contain an encoded slash. In the same way `/login` refuses `/login;jsessionid=abc`, and `/login/**` does not.
+
+A site whose origins are all static reads an encoded slash as a separator, which is what the file server does, and is never refused as ambiguous. A site that mixes static and proxied origins is treated as proxied.
+
+On a static site a policy that names one file does not cover the other addresses of that file. `/private/report.html` is also served at `/private/report`, and `/private/index.html` at `/private/`. Protect the folder with `/private/**` instead.
+
+Rate limits scoped by path count an encoded slash, an encoded backslash, a path parameter and a trailing slash as the same path.
+
+Percent-encoded characters in a pattern are decoded the same way. A pattern cannot contain a space, so a folder named `my files` is written as `/my%20files/**`.
 
 ## Access modes
 

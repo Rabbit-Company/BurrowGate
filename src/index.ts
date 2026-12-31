@@ -40,7 +40,7 @@ import { siteHostname } from "./services/certificate-service.ts";
 import { TlsListenerManager } from "./services/tls-listener-service.ts";
 import { incomingProxyConnection, normalizeProxyAddress } from "./services/incoming-proxy-protocol.ts";
 import type { GatewayState } from "./types.ts";
-import { appendSetCookies, jsonResponse, normalizeHost, requestHost } from "./utils/http.ts";
+import { appendSetCookies, jsonResponse, normalizeHost, requestHost, routedPath } from "./utils/http.ts";
 import { Logger } from "./logger.ts";
 import { meteredBody, recordBandwidth, startBandwidthMetrics } from "./services/bandwidth-service.ts";
 import { recordBandwidthLimitBytes, startBandwidthLimitCleanup } from "./services/bandwidth-limit-service.ts";
@@ -184,7 +184,7 @@ const clientIpExtractors = new Map<IpExtractionPreset, ReturnType<typeof ipExtra
 );
 
 function isDashboardRequest(request: Request): boolean {
-	const path = new URL(request.url).pathname;
+	const path = routedPath(request);
 	return (
 		path === "/_burrowgate/admin" ||
 		path.startsWith("/_burrowgate/admin/") ||
@@ -211,10 +211,9 @@ app.use(async (ctx, next) => {
 	const proxyConnection = incomingProxyConnection(ctx.req);
 	if (proxyConnection) {
 		ctx.clientIp = normalizeProxyAddress(proxyConnection.sourceAddress);
-		await next();
-		return;
+		return await next();
 	}
-	await clientIpExtractors.get(preset)!(ctx, next);
+	return await clientIpExtractors.get(preset)!(ctx, next);
 });
 app.use(
 	logger({
@@ -243,7 +242,7 @@ app.use(async (ctx, next) => {
 	if (blocked) return blocked;
 	if (config.ha.enabled && config.ha.role === "primary" && isPrimaryAdminWriteRequest(ctx.req)) {
 		try {
-			await haPrimaryWriteBarrier.runPrimaryWrite(async () => await next());
+			return await haPrimaryWriteBarrier.runPrimaryWrite(async () => await next());
 		} catch (error) {
 			if (error instanceof HaPrimaryAuthorityFenceError) {
 				return jsonResponse({ error: error.message, code: "ha_primary_authority_fenced" }, 503);
@@ -256,9 +255,8 @@ app.use(async (ctx, next) => {
 			}
 			throw error;
 		}
-		return;
 	}
-	await next();
+	return await next();
 });
 app.onError((error, ctx) => {
 	if (error instanceof HaSessionPublicationError) return jsonResponse({ error: error.message, code: "ha_session_publication_failed" }, 503);
@@ -410,6 +408,22 @@ async function gateway(ctx: any): Promise<Response> {
 				...(retryAfterSeconds !== null ? { retryAfterSeconds } : {}),
 			},
 			retryAfterSeconds !== null ? { "retry-after": String(retryAfterSeconds) } : undefined,
+		);
+	}
+
+	if (route.ambiguousPath) {
+		await recordEvent({ ...eventBase, sessionId: null, status: 400, decision: "blocked", latencyMs: Math.round(performance.now() - started) });
+		return siteErrorResponse(
+			site,
+			request,
+			{
+				status: 400,
+				code: "ambiguous_path",
+				error: "Ambiguous request path",
+				clientIp: ip,
+				reason: "The path can be read in more than one way, and the readings select different route policies.",
+			},
+			{ "x-burrowgate-error-code": "ambiguous_path" },
 		);
 	}
 

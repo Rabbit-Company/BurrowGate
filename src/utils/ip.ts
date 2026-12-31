@@ -65,12 +65,15 @@ export function parseIp(ip: string): { version: 4 | 6; value: bigint; bits: numb
 }
 
 export function parseCidr(input: string): ParsedCidr | null {
-	const [address, prefixText] = input.trim().split("/");
+	const parts = input.trim().split("/");
+	if (parts.length > 2) return null;
+	const [address, prefixText] = parts;
 	if (!address) return null;
 	const parsed = parseIp(address);
 	if (!parsed) return null;
+	if (prefixText !== undefined && !/^\d{1,3}$/.test(prefixText)) return null;
 	const prefix = prefixText === undefined ? parsed.bits : Number(prefixText);
-	if (!Number.isInteger(prefix) || prefix < 0 || prefix > parsed.bits) return null;
+	if (prefix > parsed.bits) return null;
 	const shift = BigInt(parsed.bits - prefix);
 	const network = shift === 0n ? parsed.value : (parsed.value >> shift) << shift;
 	return { version: parsed.version, network, prefix, bits: parsed.bits };
@@ -110,10 +113,24 @@ export function cidrContains(cidr: ParsedCidr | string, ip: string): boolean {
 
 const PRIVATE_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"];
 
+const PRIVATE_RANGES = PRIVATE_CIDRS.map((cidr) => parseCidr(cidr)!);
+
 function ipv4FromMapped(value: bigint): string | null {
 	if (value >> 32n !== 0xffffn) return null;
 	const ipv4 = value & 0xffffffffn;
 	return [24n, 16n, 8n, 0n].map((shift) => Number((ipv4 >> shift) & 0xffn)).join(".");
+}
+
+export function cidrsOverlap(left: ParsedCidr, right: ParsedCidr): boolean {
+	if (left.version !== right.version) return false;
+	const shift = BigInt(left.bits - Math.min(left.prefix, right.prefix));
+	return left.network >> shift === right.network >> shift;
+}
+
+export function overlapsPrivateRange(cidr: ParsedCidr): boolean {
+	const mapped = cidr.version === 6 && cidr.prefix >= 96 && cidr.network >> 32n === 0xffffn;
+	const candidates: ParsedCidr[] = mapped ? [cidr, { version: 4, network: cidr.network & 0xffffffffn, prefix: cidr.prefix - 96, bits: 32 }] : [cidr];
+	return PRIVATE_RANGES.some((range) => candidates.some((candidate) => cidrsOverlap(candidate, range)));
 }
 
 export function isPrivateIp(ip: string): boolean {

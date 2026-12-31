@@ -69,6 +69,11 @@ failures on the captured copy can never affect what's proxied. A body compressed
 with an unrecognized encoding, or a stream that turns out to be truncated or
 corrupt, is simply never captured rather than stored as garbage.
 
+Decompression stops as soon as the captured copy reaches its configured maximum.
+A small compressed body that expands to a very large one therefore costs no more
+memory than the capture limit, and the rest of the body is forwarded without
+being decompressed.
+
 ## Viewing captured bodies
 
 Click any row in the dashboard's **Recent Traffic** table to open its full detail:

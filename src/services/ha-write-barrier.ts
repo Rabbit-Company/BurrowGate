@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { config } from "../config.ts";
+import { routedPath } from "../utils/http.ts";
 
 const PROMOTION_WRITE_DRAIN_TIMEOUT_MS = 30_000;
 
@@ -106,7 +107,7 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function isPrimaryAdminWriteRequest(request: Request): boolean {
 	if (!MUTATING_METHODS.has(request.method)) return false;
-	const pathname = new URL(request.url).pathname;
+	const pathname = routedPath(request);
 	if (!pathname.startsWith("/_burrowgate/api/admin/")) return false;
 	return (
 		pathname !== "/_burrowgate/api/admin/logout" &&

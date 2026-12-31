@@ -35,15 +35,14 @@ import {
 	beginPendingLogin,
 	beginSelfServiceWebauthnChallenge,
 	clearPendingLoginCookie,
+	claimTwoFactorAttempt,
 	clearTwoFactorFailures,
 	consumePendingLogin,
 	consumeSelfServiceWebauthnChallenge,
 	pendingLoginCookie,
-	recordTwoFactorFailure,
 	resolvePendingLogin,
 	setPendingLoginSecret,
 	setPendingLoginWebauthnChallenge,
-	twoFactorAttemptRetryAfterSeconds,
 	type PendingLoginMode,
 } from "../services/admin-auth-service.ts";
 import { decryptSecret, encryptSecret } from "../services/secret-encryption-service.ts";
@@ -607,7 +606,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!user) return Response.redirect(loginUrl, 302);
 		const hasWebauthn = (await repository.adminWebauthnCredentialsForUser(user.id)).length > 0;
 		const methods = { hasWebauthn, hasTotp: user.totp_secret_encrypted !== null };
-		const retryAfterSeconds = twoFactorAttemptRetryAfterSeconds(pending.token);
+		const retryAfterSeconds = claimTwoFactorAttempt(user.id);
 		if (retryAfterSeconds > 0) {
 			Logger.warn("Administrator second-factor verification was rate limited", {
 				ip: getClientIp(ctx) ?? "unknown",
@@ -629,11 +628,10 @@ export function registerAdminRoutes(app: Web<any>): void {
 			valid = await verifyTotpCode(await decryptSecret(user.totp_secret_encrypted), code);
 		}
 		if (!valid) {
-			recordTwoFactorFailure(pending.token);
-			Logger.debug("Administrator TOTP or recovery-code verification failed", { ip: getClientIp(ctx) ?? "unknown", userId: user.id, username: user.username });
+			Logger.warn("Administrator TOTP or recovery-code verification failed", { ip: getClientIp(ctx) ?? "unknown", userId: user.id, username: user.username });
 			return htmlResponse(twoFactorVerifyPage(methods, "Invalid code"), 401);
 		}
-		clearTwoFactorFailures(pending.token);
+		clearTwoFactorFailures(user.id);
 		consumePendingLogin(pending.token);
 		const session = await createAdminSession(ctx.req, user.username, user.id);
 		Logger.audit("Administrator signed in", {
@@ -673,7 +671,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!pending?.entry.webauthnChallenge) return jsonResponse({ error: "No pending verification" }, 428);
 		const user = await repository.adminUserById(pending.entry.userId);
 		if (!user) return jsonResponse({ error: "No pending verification" }, 428);
-		const retryAfterSeconds = twoFactorAttemptRetryAfterSeconds(pending.token);
+		const retryAfterSeconds = claimTwoFactorAttempt(user.id);
 		if (retryAfterSeconds > 0) {
 			Logger.warn("Administrator security-key verification was rate limited", {
 				ip: getClientIp(ctx) ?? "unknown",
@@ -688,8 +686,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const credentialIdHash = await sha256Hex(String(body.response?.id ?? ""));
 		const credential = await repository.adminWebauthnCredentialByHash(credentialIdHash);
 		if (!credential || credential.user_id !== user.id) {
-			recordTwoFactorFailure(pending.token);
-			Logger.debug("Administrator security-key verification used an unknown credential", {
+			Logger.warn("Administrator security-key verification used an unknown credential", {
 				ip: getClientIp(ctx) ?? "unknown",
 				userId: user.id,
 				username: user.username,
@@ -712,11 +709,10 @@ export function registerAdminRoutes(app: Web<any>): void {
 			});
 			await repository.touchAdminWebauthnCredential(credential.id, result.newCounter, Date.now());
 		} catch (error) {
-			recordTwoFactorFailure(pending.token);
-			Logger.debug("Administrator security-key verification failed", { error, ip: getClientIp(ctx) ?? "unknown", userId: user.id, username: user.username });
+			Logger.warn("Administrator security-key verification failed", { error, ip: getClientIp(ctx) ?? "unknown", userId: user.id, username: user.username });
 			return jsonResponse({ error: error instanceof Error ? error.message : "Security key verification failed" }, 401);
 		}
-		clearTwoFactorFailures(pending.token);
+		clearTwoFactorFailures(user.id);
 		consumePendingLogin(pending.token);
 		const session = await createAdminSession(ctx.req, user.username, user.id);
 		Logger.audit("Administrator signed in", { ip: getClientIp(ctx) ?? "unknown", userId: user.id, username: user.username, secondFactor: "webauthn" });
@@ -3728,9 +3724,14 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const { user } = guarded;
 		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
 		if (forwarded) return forwarded;
+		const retryAfterSeconds = claimTwoFactorAttempt(user.id);
+		if (retryAfterSeconds > 0) {
+			return jsonResponse({ error: "Too many failed attempts. Try again later." }, 429, { "retry-after": String(retryAfterSeconds) });
+		}
 		try {
 			const body = (await ctx.req.json()) as { code?: unknown };
 			const codes = await regenerateOwnRecoveryCodes(user.id, body.code);
+			clearTwoFactorFailures(user.id);
 			return jsonResponse({ codes });
 		} catch (error) {
 			return jsonResponse({ error: error instanceof Error ? error.message : "Unable to regenerate recovery codes" }, 400);

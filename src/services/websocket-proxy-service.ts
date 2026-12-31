@@ -500,6 +500,22 @@ export async function handleWebSocketUpgrade(
 		);
 	}
 
+	if (route.ambiguousPath) {
+		await recordEvent({ ...eventBase, sessionId: null, status: 400, decision: "blocked", latencyMs: Math.round(performance.now() - started) });
+		return siteErrorResponse(
+			site,
+			request,
+			{
+				status: 400,
+				code: "ambiguous_path",
+				error: "Ambiguous request path",
+				clientIp: ip,
+				reason: "The path can be read in more than one way, and the readings select different route policies.",
+			},
+			{ "x-burrowgate-error-code": "ambiguous_path" },
+		);
+	}
+
 	if (route.websocket.mode === "deny") {
 		await recordEvent({
 			...eventBase,

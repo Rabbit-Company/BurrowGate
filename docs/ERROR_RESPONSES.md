@@ -23,6 +23,7 @@ Current gateway error codes include:
 ```text
 network_blocked
 route_blocked
+ambiguous_path
 rate_limited
 verification_required
 origin_unavailable

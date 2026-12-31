@@ -4,11 +4,11 @@ import { repository } from "../db/repository.ts";
 import {
 	accessIdentitySetCookies,
 	accessSettingsForSite,
-	accessTwoFactorRetryAfterSeconds,
 	authenticateAccessUser,
 	authenticatedAccessUser,
 	beginAccessTwoFactorChallenge,
 	clearAccessIdentityCookies,
+	claimAccessTwoFactorAttempt,
 	clearAccessTwoFactorFailures,
 	completeAccessTotpEnrollment,
 	consumePendingAccessTwoFactor,
@@ -16,7 +16,6 @@ import {
 	introspectAccessSessionAssertion,
 	issueAccessSessionAssertion,
 	pendingAccessTwoFactor,
-	recordAccessTwoFactorFailure,
 	setPendingAccessTotpSecret,
 	setPendingAccessWebauthnChallenge,
 	verifySessionVerificationToken,
@@ -398,15 +397,14 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const { site, session, user } = resolved;
 		const hasWebauthn = (await repository.accessWebauthnCredentialsForUserAndSite(user.id, site.id)).length > 0;
 		const methods = { hasWebauthn, hasTotp: user.totp_secret_encrypted !== null };
-		const retryAfterSeconds = accessTwoFactorRetryAfterSeconds(session.id);
+		const retryAfterSeconds = claimAccessTwoFactorAttempt(user.id);
 		if (retryAfterSeconds > 0) return htmlResponse(accessTwoFactorVerifyPage(site, returnPath, methods, "Too many failed attempts. Try again later."), 429);
 		const secret = user.totp_secret_encrypted ? await decryptAccessTotpSecret(user) : null;
 		const code = String(form.get("code") ?? "");
 		if (!secret || !(await verifyTotpCode(secret, code))) {
-			recordAccessTwoFactorFailure(session.id);
 			return htmlResponse(accessTwoFactorVerifyPage(site, returnPath, methods, "Invalid code"), 401);
 		}
-		clearAccessTwoFactorFailures(session.id);
+		clearAccessTwoFactorFailures(user.id);
 		consumePendingAccessTwoFactor(session.id);
 		const cookies = await issueAccessSession(ctx, site, session, user);
 		await recordEvent({
@@ -516,14 +514,13 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const resolved = await resolvePendingAccessTwoFactor(ctx, "verify");
 		if (!resolved?.webauthnChallenge) return jsonResponse({ error: "No pending verification" }, 428);
 		const { site, session, user, webauthnChallenge } = resolved;
-		const retryAfterSeconds = accessTwoFactorRetryAfterSeconds(session.id);
+		const retryAfterSeconds = claimAccessTwoFactorAttempt(user.id);
 		if (retryAfterSeconds > 0) return jsonResponse({ error: "Too many failed attempts" }, 429, { "retry-after": String(retryAfterSeconds) });
 		const body = (await readJsonObject(ctx.req)) as { response?: { id?: unknown } } | null;
 		if (!body) return jsonResponse({ error: "Invalid JSON" }, 400);
 		const credentialIdHash = await sha256Hex(String(body.response?.id ?? ""));
 		const credential = await repository.accessWebauthnCredentialByHashForSite(credentialIdHash, site.id);
 		if (!credential || credential.user_id !== user.id) {
-			recordAccessTwoFactorFailure(session.id);
 			return jsonResponse({ error: "Unknown security key" }, 401);
 		}
 		const { rpID, origin } = webauthnRelyingParty(ctx.req);
@@ -542,10 +539,9 @@ export function registerAccessRoutes(app: Web<any>): void {
 			});
 			await repository.touchAccessWebauthnCredential(credential.id, result.newCounter, Date.now());
 		} catch (error) {
-			recordAccessTwoFactorFailure(session.id);
 			return jsonResponse({ error: error instanceof Error ? error.message : "Security key verification failed" }, 401);
 		}
-		clearAccessTwoFactorFailures(session.id);
+		clearAccessTwoFactorFailures(user.id);
 		consumePendingAccessTwoFactor(session.id);
 		const cookies = await issueAccessSession(ctx, site, session, user);
 		await recordEvent({
@@ -673,7 +669,7 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const resolved = await resolvePendingAccessTwoFactor(ctx, "verify");
 		if (!resolved) return jsonResponse({ authenticated: false, error: "No pending verification" }, 428);
 		const { site, session, user } = resolved;
-		const retryAfterSeconds = accessTwoFactorRetryAfterSeconds(session.id);
+		const retryAfterSeconds = claimAccessTwoFactorAttempt(user.id);
 		if (retryAfterSeconds > 0)
 			return jsonResponse({ authenticated: false, error: "Too many failed attempts" }, 429, { "retry-after": String(retryAfterSeconds) });
 		const body = (await readJsonObject(ctx.req)) as { code?: unknown } | null;
@@ -681,10 +677,9 @@ export function registerAccessRoutes(app: Web<any>): void {
 		const secret = user.totp_secret_encrypted ? await decryptAccessTotpSecret(user) : null;
 		const code = String(body.code ?? "");
 		if (!secret || !(await verifyTotpCode(secret, code))) {
-			recordAccessTwoFactorFailure(session.id);
 			return jsonResponse({ authenticated: false, error: "Invalid code" }, 401);
 		}
-		clearAccessTwoFactorFailures(session.id);
+		clearAccessTwoFactorFailures(user.id);
 		consumePendingAccessTwoFactor(session.id);
 		const cookies = await issueAccessSession(ctx, site, session, user);
 		await recordEvent({

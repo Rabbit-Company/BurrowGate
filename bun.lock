@@ -10,8 +10,8 @@
         "@rabbit-company/openmetrics-client": "2.0.1",
         "@rabbit-company/qrcode": "^1.3.0",
         "@rabbit-company/totp": "^1.0.1",
-        "@rabbit-company/web": "^0.23.0",
-        "@rabbit-company/web-middleware": "^0.23.0",
+        "@rabbit-company/web": "^0.24.0",
+        "@rabbit-company/web-middleware": "^0.24.0",
         "@rabbit-company/webauthn": "^1.1.0",
         "chart.js": "4.6.4",
         "maxmind": "5.1.1",
@@ -36,13 +36,13 @@
 
     "@rabbit-company/qrcode": ["@rabbit-company/qrcode@1.3.0", "", {}, "sha512-0Sg/n8hyrO0yo5a4pB++uwKwJ5fQG6AlDjzN/pv3rO+S3O6XhG9qw2WJOxtOrvPZvl1+2OlSJUCHgww7v1ByIw=="],
 
-    "@rabbit-company/rate-limiter": ["@rabbit-company/rate-limiter@3.0.1", "", { "peerDependencies": { "typescript": "^5.8.3" } }, "sha512-Wj32TPksbohww7fMbERjjSAApA9fdsneRtIpfQmY/W/BfGA9BbO08wKA1tezoVHuYEMUCwjUjaRZxjEYGMxTOw=="],
+    "@rabbit-company/rate-limiter": ["@rabbit-company/rate-limiter@3.0.2", "", {}, "sha512-qrOneRFC/tylFwQkqNE9iSx3oujW1O0GxKhD6AJ6HtEkJ2uC21XBFWEh+QPerDaPn6kvDgGeqWaGknW2un0XYg=="],
 
     "@rabbit-company/totp": ["@rabbit-company/totp@1.0.1", "", { "peerDependencies": { "typescript": "^5" } }, "sha512-37/cOVcmLXkUI5bhIMoXcZqWxBPsdmvAZNkfZs09K0qqfcS50CtUkqVSOiBfpntpf4Sq4fCvWteBQaLHpKD2EQ=="],
 
-    "@rabbit-company/web": ["@rabbit-company/web@0.23.0", "", {}, "sha512-SjRzrs2HrHck6txgfaTil378+2BOPY3pr1Gs0MnLqWS9k+WMLbRsbvcG4Cs81h5G/PD+uvBWrmUxaR+Pkiv70g=="],
+    "@rabbit-company/web": ["@rabbit-company/web@0.24.0", "", {}, "sha512-WUvY2SfXduyEpwOkK1IyeyzmcuZ7EE2uqP0TVCDRs/tKkeDlVZrmArJt/N7XvFLKregmx+PXiHJpdj4y8peCUA=="],
 
-    "@rabbit-company/web-middleware": ["@rabbit-company/web-middleware@0.23.0", "", { "dependencies": { "@rabbit-company/burrowgate-auth": "^1.3.0", "@rabbit-company/logger": "^5.6.1", "@rabbit-company/oidc": "^1.0.0", "@rabbit-company/rate-limiter": "^3.0.1" }, "peerDependencies": { "@rabbit-company/web": "^0.23.0" } }, "sha512-Q2VjR2L/+mh3ukVkezgNru7eJDXzU2fFYd/HSDHu9UIA8/J5bKPGMBotB8IMQPVHhgN7u297B0UpOV3Lj97L9g=="],
+    "@rabbit-company/web-middleware": ["@rabbit-company/web-middleware@0.24.0", "", { "dependencies": { "@rabbit-company/burrowgate-auth": "^1.3.0", "@rabbit-company/logger": "^5.6.1", "@rabbit-company/oidc": "^1.0.0", "@rabbit-company/rate-limiter": "^3.0.2" }, "peerDependencies": { "@rabbit-company/web": "^0.24.0" } }, "sha512-iun9geDXzFz0XoD5SUUJrVGItGlP6/0/ZfEudFRQZFKAajoJInnwS3OJ9uUHECZl0ib6xtWeJn+kk2hCMWr0Sg=="],
 
     "@rabbit-company/webauthn": ["@rabbit-company/webauthn@1.1.0", "", {}, "sha512-Q8IA4OgSYHwsIAoPPJs8SlYkLxn5u/DozGHDdymGK9BokFHfL5RPTN2D+lQ9zbC1KbyGY3ZuXNfpES2xllas9Q=="],
 

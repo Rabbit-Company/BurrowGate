@@ -2,6 +2,7 @@ import { Algorithm, createRateLimiter } from "@rabbit-company/web-middleware/rat
 import type { AccessSessionRecord, RoutePolicyRecord } from "../types.ts";
 import { sha256Hex } from "../utils/crypto.ts";
 import { jsonResponse } from "../utils/http.ts";
+import { rateLimitPath } from "./route-policy-service.ts";
 
 interface LimiterResult {
 	limited: boolean;
@@ -83,12 +84,11 @@ async function identifierFor(policy: RoutePolicyRecord, request: Request, ip: st
 }
 
 function endpointFor(policy: RoutePolicyRecord, request: Request): string {
-	const pathname = new URL(request.url).pathname;
 	switch (policy.rate_limit_scope) {
 		case "path":
-			return `${policy.id}:${pathname}`;
+			return `${policy.id}:${rateLimitPath(new URL(request.url).pathname)}`;
 		case "method-path":
-			return `${policy.id}:${request.method.toUpperCase()}:${pathname}`;
+			return `${policy.id}:${request.method.toUpperCase()}:${rateLimitPath(new URL(request.url).pathname)}`;
 		default:
 			return policy.id;
 	}

@@ -22,6 +22,7 @@ import {
 } from "./websocket-policy-service.ts";
 import { resolveHttpPolicy, routeHttpPolicyView, serializeRouteHttpPolicy, type ResolvedHttpPolicy, type RouteHttpPolicyView } from "./http-policy-service.ts";
 import { staticAssetCache } from "./static-cache-service.ts";
+import { loadBalancer } from "./load-balancer-service.ts";
 import { serializeRouteBotPolicy, storedBotPolicy, type BotPolicy } from "./bot-service.ts";
 import { serializeRouteNetworkPrivacyPolicy, storedNetworkPrivacyPolicy, type NetworkPrivacyPolicy } from "./network-privacy-service.ts";
 import { serializeRouteCrowdSecPolicy, storedCrowdSecPolicy, type CrowdSecPolicy } from "./crowdsec-policy-service.ts";
@@ -92,6 +93,8 @@ export interface RoutePolicyView {
 
 export interface ResolvedRoutePolicy {
 	policy: RoutePolicyRecord | null;
+	/** The path holds an encoded slash, an encoded backslash or a path parameter, and another common way of reading it selects a different policy. */
+	ambiguousPath: boolean;
 	accessMode: Exclude<RouteAccessMode, "inherit">;
 	challengePolicy: ChallengePolicyStep[];
 	websocket: ResolvedWebSocketPolicy;
@@ -312,11 +315,200 @@ export async function deleteRoutePolicy(siteId: string, id: string): Promise<voi
 	invalidateRouteNetworkPolicy(id);
 }
 
-function escapeRegex(value: string): string {
-	return value.replace(/[.+^${}()|[\]\\]/gu, "\\$&");
+/**
+ * One way an origin can read a request path. An encoded slash is either text
+ * inside its segment or a separator. An encoded backslash is text, a plain
+ * character, or a separator. A ";" either belongs to its segment or starts a
+ * path parameter that the origin drops before routing.
+ */
+export interface PathReading {
+	slash: boolean;
+	backslash: "text" | "character" | "separator";
+	parameters: boolean;
 }
 
-const matcherCache = new Map<string, RegExp>();
+const TEXT_READING: PathReading = { slash: false, backslash: "text", parameters: false };
+const FILE_READING: PathReading = { slash: true, backslash: "character", parameters: false };
+const KEY_READING: PathReading = { slash: true, backslash: "separator", parameters: true };
+
+const ESCAPE_RUN = /(?:%[0-9a-f]{2})+/giu;
+const ENCODED_SEPARATOR = /(%2f|%5c)/iu;
+
+function decodeEscapeRun(run: string): string {
+	const bytes = new Uint8Array(run.length / 3);
+	for (let index = 0; index < bytes.length; index += 1) bytes[index] = Number.parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16);
+	let result = "";
+	let index = 0;
+	while (index < bytes.length) {
+		const lead = bytes[index]!;
+		const length = lead < 0x80 ? 1 : lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+		let point = length === 1 ? lead : length === 2 ? lead & 0x1f : length === 3 ? lead & 0x0f : lead & 0x07;
+		let valid = length > 0 && index + length <= bytes.length;
+		for (let offset = 1; valid && offset < length; offset += 1) {
+			const next = bytes[index + offset]!;
+			if ((next & 0xc0) === 0x80) point = (point << 6) | (next & 0x3f);
+			else valid = false;
+		}
+		if (length === 3 && (point < 0x800 || (point >= 0xd800 && point <= 0xdfff))) valid = false;
+		if (length === 4 && (point < 0x10000 || point > 0x10ffff)) valid = false;
+		if (valid) {
+			result += String.fromCodePoint(point);
+			index += length;
+		} else {
+			result += `%${lead.toString(16).toUpperCase().padStart(2, "0")}`;
+			index += 1;
+		}
+	}
+	return result;
+}
+
+function encodedSeparator(escape: string, reading: PathReading): string {
+	if (escape.toUpperCase() === "%2F") return reading.slash ? "/" : "%2F";
+	return reading.backslash === "text" ? "%5C" : reading.backslash === "character" ? "\\" : "/";
+}
+
+function decodePathEscapes(value: string, reading: PathReading): string {
+	const decoded = value.includes("%")
+		? value.replace(ESCAPE_RUN, (run) =>
+				run
+					.split(ENCODED_SEPARATOR)
+					.map((part, index) => (index % 2 === 1 ? encodedSeparator(part, reading) : decodeEscapeRun(part)))
+					.join(""),
+			)
+		: value;
+	return reading.backslash === "separator" && decoded.includes("\\") ? decoded.replaceAll("\\", "/") : decoded;
+}
+
+function withoutParameters(pathname: string): string {
+	return pathname
+		.split("/")
+		.map((segment) => {
+			const cut = segment.indexOf(";");
+			return cut < 0 ? segment : segment.slice(0, cut);
+		})
+		.join("/");
+}
+
+function readPath(pathname: string, reading: PathReading): string {
+	const parameters = reading.parameters && pathname.includes(";");
+	if (!parameters && !pathname.includes("%") && !pathname.includes("//") && !pathname.includes("/.")) return pathname;
+	const decoded = decodePathEscapes(parameters ? withoutParameters(pathname) : pathname, reading);
+	const segments: string[] = [];
+	let directory = false;
+	for (const segment of decoded.split("/")) {
+		directory = false;
+		if (segment === "" || segment === ".") {
+			directory = true;
+			continue;
+		}
+		if (segment === "..") {
+			segments.pop();
+			directory = true;
+			continue;
+		}
+		segments.push(segment);
+	}
+	return `/${segments.join("/")}${directory && segments.length > 0 ? "/" : ""}`;
+}
+
+/**
+ * The path a route policy is matched against. A request can spell one resource
+ * many ways ("/%61dmin", "//admin", "/x/..%2fadmin"), so matching the raw path
+ * lets a visitor step around a policy that the origin would still serve.
+ *
+ * Percent-escapes are decoded, repeated slashes are collapsed and dot segments
+ * are resolved. An encoded slash or backslash stays encoded for a proxied origin,
+ * which is how web servers commonly read it, and an encoded slash becomes a
+ * separator for a static origin, which is how the built-in file server reads it.
+ * The origin still receives the path exactly as the client sent it.
+ */
+export function policyPath(pathname: string, staticOrigin = false): string {
+	return readPath(pathname, staticOrigin ? FILE_READING : TEXT_READING);
+}
+
+/** One key for every spelling of a path, for limits that are counted per path. */
+export function rateLimitPath(pathname: string): string {
+	const path = readPath(pathname, KEY_READING);
+	return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
+const LITERAL = 0;
+const STAR = 1;
+const DOUBLE_STAR = 2;
+
+interface PathMatcher {
+	kinds: Uint8Array;
+	codes: Uint16Array;
+	subtree: boolean;
+	literal: string | null;
+}
+
+function compilePathPattern(pattern: string, reading: PathReading): PathMatcher {
+	const subtree = pattern.endsWith("/**");
+	const kinds: number[] = [];
+	const codes: number[] = [];
+	let literal: string | null = "";
+	for (const [index, chunk] of (subtree ? pattern.slice(0, -3) : pattern).split(/(\*+)/u).entries()) {
+		if (index % 2 === 1) {
+			kinds.push(chunk.length > 1 ? DOUBLE_STAR : STAR);
+			codes.push(0);
+			literal = null;
+			continue;
+		}
+		const text = decodePathEscapes(chunk, reading);
+		if (literal !== null) literal += text;
+		for (let offset = 0; offset < text.length; offset += 1) {
+			kinds.push(LITERAL);
+			codes.push(text.charCodeAt(offset));
+		}
+	}
+	return { kinds: Uint8Array.from(kinds), codes: Uint16Array.from(codes), subtree, literal };
+}
+
+/**
+ * Walks the path once, tracking every position in the pattern that the text so
+ * far can have reached. The work is bounded by path length times pattern length
+ * whatever the pattern holds, which a backtracking regular expression is not.
+ */
+function pathMatcherAccepts(matcher: PathMatcher, path: string): boolean {
+	const { kinds, codes, subtree, literal } = matcher;
+	if (literal !== null) {
+		if (path.length === literal.length || !subtree) return path === literal;
+		return path.charCodeAt(literal.length) === 47 && path.startsWith(literal);
+	}
+	const end = kinds.length;
+	let current = new Uint8Array(end + 1);
+	let next = new Uint8Array(end + 1);
+	current[0] = 1;
+	for (let state = 0; state < end && kinds[state] !== LITERAL; state += 1) current[state + 1] = 1;
+	for (let position = 0; position < path.length; position += 1) {
+		const code = path.charCodeAt(position);
+		if (subtree && current[end] === 1 && code === 47) return true;
+		let alive = false;
+		for (let state = 0; state < end; state += 1) {
+			if (current[state] === 1) {
+				if (kinds[state] === LITERAL) {
+					if (codes[state] === code) next[state + 1] = 1;
+				} else if (kinds[state] === DOUBLE_STAR || code !== 47) {
+					next[state] = 1;
+				}
+			}
+			if (next[state] === 1) {
+				alive = true;
+				if (kinds[state] !== LITERAL) next[state + 1] = 1;
+			}
+		}
+		if (!alive && next[end] !== 1) return false;
+		const spent = current;
+		current = next;
+		next = spent;
+		next.fill(0);
+	}
+	return current[end] === 1;
+}
+
+const matcherCache = new Map<string, PathMatcher>();
+const matcherKey = (pattern: string, reading: PathReading) => `${reading.slash ? "s" : "t"}${reading.backslash[0]}:${pattern}`;
 const routePolicyCache = new Map<string, { expiresAt: number; policies: RoutePolicyRecord[] }>();
 const ROUTE_POLICY_CACHE_TTL_MS = 5_000;
 
@@ -326,7 +518,11 @@ export function invalidateRoutePolicyCache(siteId: string): void {
 
 export function invalidateDeletedSiteRoutePolicies(siteId: string, patterns: string[]): void {
 	routePolicyCache.delete(siteId);
-	for (const pattern of patterns) matcherCache.delete(pattern);
+	for (const pattern of patterns) {
+		for (const slash of [false, true]) {
+			for (const backslash of ["text", "character", "separator"] as const) matcherCache.delete(matcherKey(pattern, { slash, backslash, parameters: false }));
+		}
+	}
 }
 
 export function invalidateAllRoutePolicyCache(): void {
@@ -341,22 +537,14 @@ async function policiesForSite(siteId: string): Promise<RoutePolicyRecord[]> {
 	return policies;
 }
 
-export function pathPatternMatches(pattern: string, pathname: string): boolean {
-	let matcher = matcherCache.get(pattern);
+export function pathPatternMatches(pattern: string, pathname: string, reading: PathReading = TEXT_READING): boolean {
+	const key = matcherKey(pattern, reading);
+	let matcher = matcherCache.get(key);
 	if (!matcher) {
-		const doubleStar = "\u0000";
-		const singleStar = "\u0001";
-		let source: string;
-		if (pattern.endsWith("/**")) {
-			const base = pattern.slice(0, -3);
-			source = `${escapeRegex(base).replaceAll("*", singleStar).replaceAll(singleStar, "[^/]*")}(?:/.*)?`;
-		} else {
-			source = escapeRegex(pattern).replaceAll("**", doubleStar).replaceAll("*", singleStar).replaceAll(doubleStar, ".*").replaceAll(singleStar, "[^/]*");
-		}
-		matcher = new RegExp(`^${source}$`, "u");
-		matcherCache.set(pattern, matcher);
+		matcher = compilePathPattern(pattern, reading);
+		matcherCache.set(key, matcher);
 	}
-	return matcher.test(pathname);
+	return pathMatcherAccepts(matcher, pathname);
 }
 
 function specificity(policy: RoutePolicyRecord): number {
@@ -365,15 +553,20 @@ function specificity(policy: RoutePolicyRecord): number {
 	return literal * 100 + (methods.length ? 10 : 0) - (policy.path_pattern.includes("**") ? 2 : 0);
 }
 
-export function routePolicyMatches(policy: RoutePolicyRecord, method: string, pathname: string): boolean {
+export function routePolicyMatches(policy: RoutePolicyRecord, method: string, pathname: string, reading: PathReading = TEXT_READING): boolean {
 	if (policy.enabled !== 1) return false;
 	const methods = parseStoredMethods(policy);
 	if (methods.length > 0 && !methods.includes(method.toUpperCase())) return false;
-	return pathPatternMatches(policy.path_pattern, pathname);
+	return pathPatternMatches(policy.path_pattern, pathname, reading);
 }
 
-export async function matchingRoutePolicy(siteId: string, method: string, pathname: string): Promise<RoutePolicyRecord | null> {
-	const matches = (await policiesForSite(siteId)).filter((policy) => routePolicyMatches(policy, method, pathname));
+export async function matchingRoutePolicy(
+	siteId: string,
+	method: string,
+	pathname: string,
+	reading: PathReading = TEXT_READING,
+): Promise<RoutePolicyRecord | null> {
+	const matches = (await policiesForSite(siteId)).filter((policy) => routePolicyMatches(policy, method, pathname, reading));
 	matches.sort(
 		(left, right) =>
 			Number(right.priority) - Number(left.priority) || specificity(right) - specificity(left) || Number(left.created_at) - Number(right.created_at),
@@ -385,12 +578,41 @@ function siteChallengePolicy(site: SiteRecord): ChallengePolicyStep[] {
 	return parseChallengePolicy(site.challenge_policy_json);
 }
 
+function siteReading(site: SiteRecord): PathReading {
+	if (site.origin_type !== "static") return TEXT_READING;
+	return loadBalancer.origins(site.id).every((origin) => origin.origin_type === "static") ? FILE_READING : TEXT_READING;
+}
+
+function alternativeReadings(pathname: string): PathReading[] {
+	const slashes = /%2f/iu.test(pathname) ? [false, true] : [false];
+	const backslashes = /%5c/iu.test(pathname) ? (["text", "separator"] as const) : (["text"] as const);
+	const parameters = pathname.includes(";") ? [false, true] : [false];
+	const readings: PathReading[] = [];
+	for (const slash of slashes) {
+		for (const backslash of backslashes) {
+			for (const parameter of parameters) {
+				if (slash || backslash !== "text" || parameter) readings.push({ slash, backslash, parameters: parameter });
+			}
+		}
+	}
+	return readings;
+}
+
 export async function resolveRoutePolicy(site: SiteRecord, method: string, pathname: string): Promise<ResolvedRoutePolicy> {
-	const policy = await matchingRoutePolicy(site.id, method, pathname);
+	const reading = siteReading(site);
+	const policy = await matchingRoutePolicy(site.id, method, readPath(pathname, reading), reading);
+	let ambiguousPath = false;
+	if (reading === TEXT_READING) {
+		for (const alternative of alternativeReadings(pathname)) {
+			const other = await matchingRoutePolicy(site.id, method, readPath(pathname, alternative), alternative);
+			if (other?.id !== policy?.id) ambiguousPath = true;
+		}
+	}
 	const configuredMode = policy?.access_mode ?? "inherit";
 	const accessMode = configuredMode === "inherit" ? (site.default_access_mode as SiteAccessMode) : configuredMode;
 	return {
 		policy,
+		ambiguousPath,
 		accessMode,
 		challengePolicy: policy?.challenge_policy_json ? parseChallengePolicy(policy.challenge_policy_json) : siteChallengePolicy(site),
 		websocket: resolveWebSocketPolicy(site, policy),

@@ -19,6 +19,8 @@ Because this feature can hand an external firewall a "drop all traffic from this
 - **Private and loopback ranges are always excluded**, unconditionally, with no way to turn this off. An IP like `10.1.80.1` never reaches a provider even if BurrowGate's own auto-ban logic blocked it. A ban on a private-range address is almost always a device on your own network (e.g. a local test client tripping a bandwidth limit), not a real internet attacker.
 - **The whitelist** is a global, admin-managed list of IPs/CIDRs (with an optional note) that are never pushed, checked in addition to the private-range exclusion. A "use my current IP" button pre-fills it with the request's own source IP as a starting point.
 
+Both layers compare ranges, not only single addresses. A ban on a range is excluded when any part of it overlaps a private range or a whitelist entry. A ban on `203.0.112.0/22` is not pushed while `203.0.113.7` is whitelisted. A stored ban that is not a valid IP address or CIDR is not pushed either.
+
 A provider's **Enabled** toggle is blocked, with an explanation, until either the whitelist has at least one entry or the admin explicitly acknowledges enabling without one. The preview card also reports how many currently-active bans were excluded and why (private range vs. whitelisted), so an empty push isn't silently confusing.
 
 ## Providers

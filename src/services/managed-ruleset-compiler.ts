@@ -60,18 +60,39 @@ function bounded(value: string, maximum: number): string {
 	return value.slice(0, maximum);
 }
 
+const ESCAPE_RUN = /(?:%[0-9a-f]{2})+/giu;
+
+function decodeEscapeRun(run: string): string {
+	try {
+		return decodeURIComponent(run);
+	} catch {
+		return run.replace(/%([0-9a-f]{2})/giu, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+	}
+}
+
+function decodeEscapes(value: string): string {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value.replace(ESCAPE_RUN, decodeEscapeRun);
+	}
+}
+
 function urlDecode(value: string): string {
 	let result = value;
 	for (let pass = 0; pass < 2; pass += 1) {
-		try {
-			const next = decodeURIComponent(result);
-			if (next === result) break;
-			result = next;
-		} catch {
-			break;
-		}
+		const next = decodeEscapes(result);
+		if (next === result) break;
+		result = next;
 	}
 	return result;
+}
+
+function formSpaces(value: string, source: RuleFieldSource): string {
+	if (source === "query") return value.replaceAll("+", " ");
+	if (source !== "request-target") return value;
+	const queryStart = value.indexOf("?");
+	return queryStart === -1 ? value : value.slice(0, queryStart) + value.slice(queryStart).replaceAll("+", " ");
 }
 
 function applyTransform(value: string, transform: RuleTransform): string {
@@ -109,6 +130,7 @@ function resolveValue(leaf: CompiledLeaf, context: ManagedRuleSetContext, cache:
 	if (cached !== undefined) return cached;
 	const maxLength = leaf.source === "header" ? RULESET_LIMITS.headerMaxFieldLength : RULESET_LIMITS.maxFieldLength;
 	let value = bounded(rawField(context, leaf.source, leaf.header) ?? "", maxLength);
+	if (leaf.transforms.includes("url-decode")) value = formSpaces(value, leaf.source);
 	for (const transform of leaf.transforms) value = applyTransform(value, transform);
 	cache.set(leaf.cacheKey, value);
 	return value;

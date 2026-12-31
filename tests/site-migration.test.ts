@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { config } from "../src/config.ts";
 import { db } from "../src/db/client.ts";
 import { repository } from "../src/db/repository.ts";
@@ -325,6 +325,90 @@ describe("bundle validation", () => {
 		const bundle = await bundleFor(source);
 		bundle.sites[0]!.config.route_ip_rules![0]!.route_policy_id = "route_elsewhere";
 		expect(() => validateBundle(bundle)).toThrow("does not belong");
+	});
+
+	test("refuses a static origin that points outside this instance's static site folder", async () => {
+		const source = await createSourceSite();
+		for (const root of ["/", "/etc", "/proc/self/cwd/data", "../..", "", `${config.staticSites.rootDirectory}/../secrets`]) {
+			const bundle = await bundleFor(source);
+			Object.assign(bundle.sites[0]!.config.site_origins![0]!, { origin_type: "static", origin_url: root });
+			expect(() => validateBundle(bundle), root).toThrow("outside this BurrowGate's static site folder");
+
+			const viaSiteRow = await bundleFor(source);
+			Object.assign(viaSiteRow.sites[0]!.config.sites![0]!, { origin_type: "static", origin_url: root });
+			expect(() => validateBundle(viaSiteRow), root).toThrow("outside this BurrowGate's static site folder");
+		}
+	});
+
+	test("accepts a static origin inside this instance's static site folder", async () => {
+		const source = await createSourceSite();
+		const bundle = await bundleFor(source);
+		const root = resolve(config.staticSites.rootDirectory, "migrated-blog");
+		Object.assign(bundle.sites[0]!.config.site_origins![0]!, { origin_type: "static", origin_url: root });
+		Object.assign(bundle.sites[0]!.config.sites![0]!, { origin_type: "static", origin_url: root });
+		expect(() => validateBundle(bundle)).not.toThrow();
+	});
+
+	test("refuses an index file that is not a bare file name", async () => {
+		const source = await createSourceSite();
+		const root = resolve(config.staticSites.rootDirectory, "migrated-blog");
+		for (const indexFile of ["../../etc/passwd", "../bootstrap-admin-password.txt", "/etc/passwd", "sub/index.html", "..\\secret.txt", "", " index.html", 7]) {
+			const asStatic = await bundleFor(source);
+			Object.assign(asStatic.sites[0]!.config.site_origins![0]!, { origin_type: "static", origin_url: root, static_index_file: indexFile });
+			expect(() => validateBundle(asStatic), String(indexFile)).toThrow("names an index file this BurrowGate cannot use");
+
+			const asProxy = await bundleFor(source);
+			Object.assign(asProxy.sites[0]!.config.site_origins![0]!, { static_index_file: indexFile });
+			expect(() => validateBundle(asProxy), String(indexFile)).toThrow("names an index file this BurrowGate cannot use");
+		}
+		for (const indexFile of ["index.html", "home.htm", null]) {
+			const bundle = await bundleFor(source);
+			Object.assign(bundle.sites[0]!.config.site_origins![0]!, { origin_type: "static", origin_url: root, static_index_file: indexFile });
+			expect(() => validateBundle(bundle), String(indexFile)).not.toThrow();
+		}
+	});
+
+	test("refuses an origin that is not an HTTP or HTTPS address", async () => {
+		const source = await createSourceSite();
+		for (const target of ["file:///etc/passwd", "ftp://files.internal/", "not a url", ""]) {
+			const bundle = await bundleFor(source);
+			bundle.sites[0]!.config.site_origins![0]!.origin_url = target;
+			expect(() => validateBundle(bundle), target).toThrow("has an origin this BurrowGate cannot use");
+		}
+		const unknownType = await bundleFor(source);
+		unknownType.sites[0]!.config.site_origins![0]!.origin_type = "exec";
+		expect(() => validateBundle(unknownType)).toThrow("has an origin this BurrowGate cannot use");
+	});
+
+	test("refuses a network rule that is not a valid address or range", async () => {
+		const source = await createSourceSite();
+		for (const cidr of ["0.0.0.0/", "8.8.8.8/32/extra", "8.8.8.8/32\n}", "everyone"]) {
+			const siteRule = await bundleFor(source);
+			siteRule.sites[0]!.config.ip_rules![0]!.network_cidr = cidr;
+			expect(() => validateBundle(siteRule), cidr).toThrow("not a valid address or range");
+
+			const routeRule = await bundleFor(source);
+			routeRule.sites[0]!.config.route_ip_rules![0]!.network_cidr = cidr;
+			expect(() => validateBundle(routeRule), cidr).toThrow("not a valid address or range");
+		}
+	});
+
+	test("refuses a public host that is not in the form this instance stores", async () => {
+		const source = await createSourceSite();
+		for (const host of ["Example.COM", "example.com/path", "http://example.com", "exa mple.com", "example.com.", ""]) {
+			const bundle = await bundleFor(source);
+			bundle.sites[0]!.config.sites![0]!.public_host = host;
+			expect(() => validateBundle(bundle), host).toThrow("public host this BurrowGate cannot use");
+		}
+	});
+
+	test("refuses a certificate authority address that is not HTTPS", async () => {
+		const source = await createSourceSite();
+		const bundle = await bundleFor(source);
+		const settings = (bundle.sites[0]!.config.site_tls_settings ??= []);
+		if (settings.length === 0) settings.push({ site_id: source.siteId });
+		settings[0]!.acme_directory_url = "http://169.254.169.254/latest/meta-data/";
+		expect(() => validateBundle(bundle)).toThrow("not an https:// URL");
 	});
 
 	test("refuses shared records no migrated site refers to", async () => {

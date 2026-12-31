@@ -3,7 +3,7 @@ import { repository } from "../db/repository.ts";
 import { Logger } from "../logger.ts";
 import type { FirewallSyncProviderRecord, FirewallSyncProviderType, FirewallSyncStatus, FirewallSyncWhitelistCidrRecord } from "../types.ts";
 import { randomId, sha256Hex } from "../utils/crypto.ts";
-import { isPrivateIp, parseCidr, type ParsedCidr } from "../utils/ip.ts";
+import { cidrsOverlap, overlapsPrivateRange, parseCidr, type ParsedCidr } from "../utils/ip.ts";
 import { encryptSecret } from "./secret-encryption-service.ts";
 import { AWS_NACL_MAX_RULES, awsNaclReconcile, awsNaclTeardown, awsNaclTestConnection, parseAwsNaclProviderConfig } from "./firewall-sync/aws-nacl-adapter.ts";
 import {
@@ -32,36 +32,29 @@ export function dedupeCidrsByRecency(rows: Array<{ network_cidr: string; created
 	return result;
 }
 
-/** Is `candidate` entirely contained within (or equal to) `container`? Same masking logic as cidrContains, generalized to CIDR-vs-CIDR. */
-function cidrWithin(candidate: ParsedCidr, container: ParsedCidr): boolean {
-	if (candidate.version !== container.version) return false;
-	if (container.prefix > candidate.prefix) return false;
-	const shift = BigInt(candidate.bits - container.prefix);
-	const maskedCandidateNetwork = shift === 0n ? candidate.network : (candidate.network >> shift) << shift;
-	return maskedCandidateNetwork === container.network;
-}
-
 export interface FilterBannableCidrsResult {
 	bannable: string[];
 	excludedPrivateCount: number;
 	excludedWhitelistedCount: number;
 }
 
-/** Never-ban filtering (see the "Never-ban whitelist" design note): private/loopback ranges are always excluded, on top of the admin-managed whitelist. */
+/**
+ * Never-ban filtering (see the "Never-ban whitelist" design note): private/loopback ranges are always excluded, on top of the admin-managed whitelist.
+ * A ban is excluded when it overlaps a protected range in either direction, so a wide ban such as 0.0.0.0/0 cannot swallow a protected address.
+ */
 export function filterBannableCidrsDetailed(cidrs: string[], whitelist: FirewallSyncWhitelistCidrRecord[]): FilterBannableCidrsResult {
 	const whitelistCidrs = whitelist.map((entry) => parseCidr(entry.network_cidr)).filter((parsed): parsed is ParsedCidr => parsed !== null);
 	const bannable: string[] = [];
 	let excludedPrivateCount = 0;
 	let excludedWhitelistedCount = 0;
 	for (const cidr of cidrs) {
-		const [address] = cidr.split("/");
-		if (address && isPrivateIp(address)) {
+		const parsed = parseCidr(cidr);
+		if (!parsed) continue;
+		if (overlapsPrivateRange(parsed)) {
 			excludedPrivateCount += 1;
 			continue;
 		}
-		const parsed = parseCidr(cidr);
-		if (!parsed) continue;
-		if (whitelistCidrs.some((whitelistCidr) => cidrWithin(parsed, whitelistCidr))) {
+		if (whitelistCidrs.some((whitelistCidr) => cidrsOverlap(parsed, whitelistCidr))) {
 			excludedWhitelistedCount += 1;
 			continue;
 		}

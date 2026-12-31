@@ -1,4 +1,4 @@
-import { secureCookieForRequest } from "../config.ts";
+import { adminSsoBindingCookieName, secureCookieForRequest } from "../config.ts";
 import { repository } from "../db/repository.ts";
 import type { AdminSsoSettingsRecord, AdminUserRecord } from "../types.ts";
 import { parseCookies, serializeCookie } from "../utils/cookies.ts";
@@ -127,7 +127,7 @@ interface PendingAdminSso {
 }
 
 const PENDING_SSO_TTL_MS = 5 * 60_000;
-const SSO_BINDING_COOKIE = "bg_admin_sso";
+const SSO_BINDING_COOKIE = adminSsoBindingCookieName;
 const pendingAdminSso = new Map<string, PendingAdminSso>();
 
 export function adminSsoBindingCookie(request: Request, binding: string): string {

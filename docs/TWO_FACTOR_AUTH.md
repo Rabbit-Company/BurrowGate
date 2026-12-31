@@ -20,6 +20,12 @@ BurrowGate supports two second-factor methods, additively, on both of its indepe
 2. WebAuthn registration and authentication both use a server-generated, single-use challenge stored server-side against the in-progress login (the same pending-login/pending-session state TOTP already used), never trusted from the client, and it cannot be replayed.
 3. A successful verification (either method) completes the login and issues a normal BurrowGate session.
 
+## Attempt limit
+
+Each account gets 8 second-factor attempts per minute. This covers TOTP codes, recovery codes and security keys together, at login and when regenerating recovery codes from the account panel. Confirming a site migration has a separate allowance of the same size. Further attempts are answered with HTTP 429 and a `Retry-After` header until the minute has passed. A successful verification restores the full allowance.
+
+The limit belongs to the account. Signing in again with the password or sending many guesses at once does not grant more attempts. Someone who knows an account's password can therefore use up its attempts and delay the owner's next second-factor check by up to a minute. Rejected attempts are logged as warnings.
+
 ## WebAuthn credential scoping
 
 A WebAuthn credential is cryptographically bound to the origin (hostname) it was registered on. This is part of the WebAuthn specification, not a BurrowGate limitation.
