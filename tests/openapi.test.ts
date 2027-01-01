@@ -5,7 +5,7 @@ import { registerStreamAdminRoutes } from "../src/routes/stream-admin-routes.ts"
 import { registerFirewallSyncAdminRoutes } from "../src/routes/firewall-sync-admin-routes.ts";
 import { registerCrowdSecAdminRoutes } from "../src/routes/crowdsec-admin-routes.ts";
 import { registerDnsAdminRoutes } from "../src/routes/dns-admin-routes.ts";
-import { registerHaClusterAdminRoutes } from "../src/routes/ha-cluster-admin-routes.ts";
+import { registerClusterAdminRoutes } from "../src/routes/cluster-admin-routes.ts";
 import { registerLogAdminRoutes } from "../src/routes/log-admin-routes.ts";
 import { registerHostAdminRoutes } from "../src/routes/host-admin-routes.ts";
 import { registerSiteMigrationAdminRoutes } from "../src/routes/site-migration-admin-routes.ts";
@@ -20,7 +20,7 @@ registerStreamAdminRoutes(app);
 registerFirewallSyncAdminRoutes(app);
 registerCrowdSecAdminRoutes(app);
 registerDnsAdminRoutes(app);
-registerHaClusterAdminRoutes(app);
+registerClusterAdminRoutes(app);
 registerLogAdminRoutes(app);
 registerHostAdminRoutes(app);
 registerSiteMigrationAdminRoutes(app);

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { installClusterGate } from "../src/cluster/gate.ts";
 import { config } from "../src/config.ts";
 import { repository } from "../src/db/repository.ts";
 import {
@@ -57,16 +58,13 @@ describe("pending change lifecycle", () => {
 		expect(finished?.status).toBe("applied");
 	});
 
-	test("does nothing on a replica, even with a due row present, instead of throwing", async () => {
+	test("does nothing on a follower, even with a due row present, instead of throwing", async () => {
 		registerPendingChangeApplier("stream", async () => {
-			throw new Error("must not be called on a replica");
+			throw new Error("must not be called on a follower");
 		});
 		const staged = await stagePendingChange("stream", "stream-lifecycle-replica-guard", { forward_port: 1 }, "Replica guard", Date.now() - 1_000, null);
 
-		const originalEnabled = config.ha.enabled;
-		const originalRole = config.ha.role;
-		config.ha.enabled = true;
-		config.ha.role = "replica";
+		installClusterGate({ write: async (_method, _args, run) => await run(), note: () => undefined, leads: () => false });
 		try {
 			await expect(applyDuePendingChanges()).resolves.toBeUndefined();
 
@@ -74,8 +72,7 @@ describe("pending change lifecycle", () => {
 			expect(row?.status).toBe("pending");
 			expect(row?.attempts).toBe(0);
 		} finally {
-			config.ha.enabled = originalEnabled;
-			config.ha.role = originalRole;
+			installClusterGate(null);
 			await repository.deletePendingChange(staged.id);
 		}
 	});

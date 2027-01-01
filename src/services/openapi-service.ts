@@ -112,12 +112,6 @@ export function buildOpenApiDocument(serverOrigin: string): OpenApiDocument {
 					description:
 						"A full-access API token (Account -> API tokens -> Full access). Authenticates as the token's owning user, with that user's own role and site/stream permissions. Not subject to the CSRF checks a session cookie requires.",
 				},
-				HaSharedToken: {
-					type: "http",
-					scheme: "bearer",
-					description:
-						"A per-node High Availability credential, unrelated to dashboard sessions or user API tokens. Used only for node-to-node calls within an HA cluster (see docs/HIGH_AVAILABILITY.md). Not something an external API client would ever hold.",
-				},
 			},
 			schemas: mergedSchemas,
 		},

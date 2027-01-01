@@ -19,9 +19,9 @@ Restart BurrowGate after changing these settings. The trusted list accepts IPv4/
 
 The PROXY client IP takes precedence over HTTP forwarding headers and the Site/dashboard IP extraction preset. Direct connections keep using their normal IP extraction preset. No client-controlled HTTP header can set PROXY connection metadata.
 
-`BG_PROXY_PROTOCOL_ALLOW_DIRECT=true` preserves direct admin requests between HA members, browser access to individual nodes, and ordinary health checks. Any peer can connect directly. BurrowGate accepts PROXY headers from configured trusted peers and rejects them from other peers. This setting applies to all enabled incoming PROXY listeners, including Streams.
+`BG_PROXY_PROTOCOL_ALLOW_DIRECT=true` preserves browser access to individual nodes and ordinary health checks. Any peer can connect directly. BurrowGate accepts PROXY headers from configured trusted peers and rejects them from other peers. This setting applies to all enabled incoming PROXY listeners, including Streams.
 
-Set it to `false` to require a valid PROXY header from a trusted peer on every connection. Health checks and HA admin calls to those ports must then pass through a proxy that supplies the header. The HA mesh uses a separate listener.
+Set it to `false` to require a valid PROXY header from a trusted peer on every connection. Health checks to those ports must then pass through a proxy that supplies the header. The servers of a cluster talk to each other on a separate port, which never expects a PROXY header.
 
 ## Load balancer configuration
 
@@ -35,7 +35,7 @@ For HA readiness, configure an HTTP health check of `/_burrowgate/health` on the
 
 ## Streams
 
-In the Stream form, enable **Accept PROXY protocol from a load balancer** and enter **Trusted load balancer addresses**. TCP must be enabled. The incoming listener accepts both v1 and v2 automatically. TLS termination and passthrough are both supported. These settings are persisted, replicated to HA nodes, and can be scheduled with other listener changes.
+In the Stream form, enable **Accept PROXY protocol from a load balancer** and enter **Trusted load balancer addresses**. TCP must be enabled. The incoming listener accepts both v1 and v2 automatically. TLS termination and passthrough are both supported. These settings are persisted, shared with the other servers of a cluster, and can be scheduled with other listener changes.
 
 The API fields are `incomingProxyProtocol` (boolean, default `false`) and `trustedProxyCidrs` (array of IP addresses/CIDRs). Outgoing `proxyProtocol` retains its existing `disabled`, `v1`, and `v2` values. Incoming PROXY protocol requires TCP. UDP forwarding and outgoing v2 datagrams work as before.
 

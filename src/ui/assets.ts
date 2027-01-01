@@ -21,6 +21,7 @@ export const STYLESHEETS = {
 		"charts",
 		"geo",
 		"pages/web-proxy",
+		"pages/request-detail",
 		"pages/streams",
 		"pages/host",
 		"pages/logs",

@@ -59,9 +59,9 @@ Every step is recorded in the admin audit log on its instance: `site_migration.c
 
 ## High availability
 
-Migrations are kept on the primary. On a replica, the Migrations page shows the primary's codes and offers, and every action is forwarded to the primary. Imported configuration replicates to the other nodes like any other change. Imported traffic history stays on the primary, because history is per node.
+Migrations are kept on the leader. On a follower, the Migrations page shows the codes and offers of the leader, and every action is forwarded to the leader. Imported configuration reaches the other servers like any other change. Imported traffic history stays on the leader, because every server keeps its own history.
 
-Sending from a cluster is forwarded to the primary too, so the sites and their history come from the primary's database.
+Sending from a cluster is forwarded to the leader too, so the sites and their history come from the database of the leader.
 
 ## Limits
 

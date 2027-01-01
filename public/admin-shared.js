@@ -13,18 +13,7 @@ export function setTableError(id, columns, error) {
 	byId(id).innerHTML = `<tr><td colspan="${columns}" class="empty-cell error-text">${escapeHtml(error.message)}</td></tr>`;
 }
 
-let pendingDurabilityWarning = false;
-
-export function setPendingDurabilityWarning(value) {
-	pendingDurabilityWarning = value;
-}
-
 export function showToast(message, kind = "ok") {
-	if (kind === "ok" && pendingDurabilityWarning) {
-		message = `${message} Not yet confirmed durable on a majority of cluster members. It will be retried.`;
-		kind = "warn";
-	}
-	pendingDurabilityWarning = false;
 	toast(message, kind);
 }
 

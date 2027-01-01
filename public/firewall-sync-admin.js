@@ -1,6 +1,6 @@
 import { formatDateTime } from "./ui/date-format.js";
 import { withBusyButton } from "./ui/busy.js";
-import { showToast as toast } from "./ui/toast.js";
+import { showToast } from "./ui/toast.js";
 import { confirmAction } from "./ui/confirm.js";
 const ADMIN_API = "/_burrowgate/api/admin/firewall-sync";
 const mutationHeaders = { "x-burrowgate-admin": "1" };
@@ -14,8 +14,6 @@ function formatDate(value) {
 	return formatDateTime(value);
 }
 
-let pendingDurabilityWarning = false;
-
 async function api(path, options = {}) {
 	const response = await fetch(`${ADMIN_API}${path}`, { ...options, headers: { ...mutationHeaders, ...(options.headers ?? {}) } });
 	if (response.status === 401) {
@@ -24,17 +22,7 @@ async function api(path, options = {}) {
 	}
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error ?? "Request failed");
-	if (data && typeof data === "object" && "durabilityConfirmed" in data) pendingDurabilityWarning = data.durabilityConfirmed === false;
 	return data;
-}
-
-function showToast(message, kind = "ok") {
-	if (kind === "ok" && pendingDurabilityWarning) {
-		message = `${message} Not yet confirmed durable on a majority of cluster members. It will be retried.`;
-		kind = "warn";
-	}
-	pendingDurabilityWarning = false;
-	toast(message, kind);
 }
 
 function openModal(name) {

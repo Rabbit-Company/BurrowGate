@@ -183,7 +183,7 @@
 								<li>Optional CrowdSec AppSec (WAF) inspection, off by default and opted into per route because it costs a round-trip</li>
 								<li>Explicit IP and ASN allow rules override CrowdSec, so a community-list false positive cannot lock you out</li>
 								<li>Every site starts in identify-only mode, so matches are visible before anything is blocked</li>
-								<li>Decisions are node-local and never replicated, so a replica keeps enforcing while the primary is unreachable</li>
+								<li>Decisions are kept by each server and never shared, so a follower keeps enforcing while the leader is unreachable</li>
 							</ul>
 						</div>
 
@@ -471,20 +471,21 @@
 							</div>
 							<p>Run a cluster instead of a single instance, with no shared database.</p>
 							<ul>
-								<li>Primary/replica replication over an encrypted, certificate-pinned link. Config changes reach every replica within about a second</li>
 								<li>
-									Every node keeps and serves from its own local database, so there's no network hop in the request hot path and no shared database to
+									One leader saves every change and hands it to its followers over TLS 1.3 with pinned certificates. A change is on every connected server
+									within milliseconds
+								</li>
+								<li>
+									Every server keeps and serves from its own SQLite database, so there's no network hop in the request hot path and no shared database to
 									bottleneck or fail
 								</li>
-								<li>Automatic majority-quorum election and failover once a cluster has 3 or more nodes (a 2-node cluster promotes manually instead)</li>
-								<li>Cluster epoch and quorum-loss self-fencing stop a stale or partitioned primary from staying writable once it's no longer authoritative</li>
-								<li>Sessions, logins, and IP bans replicate from whichever node handles them, so the load balancer doesn't need sticky sessions</li>
+								<li>Automatic election of a new leader once a cluster has 3 or more servers (a cluster of 2 takes over manually instead)</li>
+								<li>A leader needs more than half of the servers behind it, so a server that is cut off never accepts changes the others would not see</li>
+								<li>Sessions, logins, and IP bans are shared from whichever server handles them, so the load balancer doesn't need sticky sessions</li>
+								<li>Trusted incoming PROXY protocol keeps client IPs available behind a load balancer while allowing direct health checks</li>
 								<li>
-									Trusted incoming PROXY protocol keeps client IPs available behind a load balancer while allowing direct HA admin requests and health checks
-								</li>
-								<li>
-									Add a node with a one-time join code from the Cluster dashboard tab. Promote, forget, or monitor nodes from the same place with no env vars or
-									restarts
+									Add a server with a one-time join code from the Cluster dashboard tab. Move the lead, remove or monitor servers from the same place with no
+									env vars or restarts
 								</li>
 							</ul>
 						</div>

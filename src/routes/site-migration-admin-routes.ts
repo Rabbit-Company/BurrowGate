@@ -21,9 +21,9 @@ import {
 } from "../services/site-migration-service.ts";
 import { siteMigrationsPage } from "../ui/site-migrations-page.ts";
 import { htmlResponse, jsonResponse, readJsonObject, sameOriginRequest } from "../utils/http.ts";
-import { forwardToPrimaryIfReplica, tryForwardToPrimary } from "./ha-forward.ts";
+import { forwardToLeaderIfFollower, tryForwardToLeader } from "./cluster-forward.ts";
 
-/** Sending or importing a site with its history can take minutes on the primary. */
+/** Sending or importing a site with its history can take minutes on the leader. */
 const LONG_FORWARD_TIMEOUT_MS = 15 * 60_000;
 
 async function guard(request: Request): Promise<Response | { user: AuthenticatedAdmin }> {
@@ -72,8 +72,8 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 	app.get("/_burrowgate/api/admin/site-migrations", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded instanceof Response) return guarded;
-		// Codes and offers live on the primary, so a replica shows the primary's view.
-		const forwarded = await tryForwardToPrimary(ctx.req);
+		// Codes and offers live on the leader, so a follower shows the leader's view.
+		const forwarded = await tryForwardToLeader(ctx.req);
 		if (forwarded) return forwarded;
 		await sweepSiteMigrations().catch((error) => Logger.warn("Site migration: housekeeping failed", { error }));
 		const [requests, offers, sites] = await Promise.all([repository.listSiteMigrationRequests(), repository.listSiteMigrationOffers(), repository.allSites()]);
@@ -87,7 +87,7 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 	app.post("/_burrowgate/api/admin/site-migrations/requests", async (ctx) => {
 		const guarded = await writeGuard(ctx.req);
 		if (guarded instanceof Response) return guarded;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
 			const body = await readJsonObject(ctx.req);
@@ -109,7 +109,7 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 	app.addRoute("DELETE", "/_burrowgate/api/admin/site-migrations/requests/:id", async (ctx: any) => {
 		const guarded = await writeGuard(ctx.req);
 		if (guarded instanceof Response) return guarded;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		if (!(await repository.revokeSiteMigrationRequest(String(ctx.params.id), Date.now()))) {
 			return jsonResponse({ error: "No active migration code with this ID" }, 404);
@@ -128,7 +128,7 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 	app.post("/_burrowgate/api/admin/site-migrations/send", async (ctx) => {
 		const guarded = await writeGuard(ctx.req);
 		if (guarded instanceof Response) return guarded;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req, LONG_FORWARD_TIMEOUT_MS);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req, LONG_FORWARD_TIMEOUT_MS);
 		if (forwarded) return forwarded;
 		try {
 			const body = await confirmation(ctx, guarded.user);
@@ -164,7 +164,7 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 	app.post("/_burrowgate/api/admin/site-migrations/offers/:id/accept", async (ctx: any) => {
 		const guarded = await writeGuard(ctx.req);
 		if (guarded instanceof Response) return guarded;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req, LONG_FORWARD_TIMEOUT_MS);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req, LONG_FORWARD_TIMEOUT_MS);
 		if (forwarded) return forwarded;
 		try {
 			await confirmation(ctx, guarded.user);
@@ -187,7 +187,7 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 	app.post("/_burrowgate/api/admin/site-migrations/offers/:id/reject", async (ctx: any) => {
 		const guarded = await writeGuard(ctx.req);
 		if (guarded instanceof Response) return guarded;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
 			await rejectOffer(String(ctx.params.id), guarded.user.username);

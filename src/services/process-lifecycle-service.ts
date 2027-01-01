@@ -1,7 +1,7 @@
 import { Logger } from "../logger.ts";
 import { flushBandwidthMetrics } from "./bandwidth-service.ts";
-import { haElectionService } from "./ha-election-service.ts";
-import { haMeshService } from "./ha-mesh-service.ts";
+import { stopLegacyClusterMigration } from "../cluster/legacy.ts";
+import { clusterRuntime } from "../cluster/runtime.ts";
 import { flushStreamMonitoring } from "./stream-monitoring-service.ts";
 import { dailyFileLogs } from "./daily-file-log-service.ts";
 
@@ -21,8 +21,8 @@ export const processLifecycle = {
 		await flushPendingMonitoringData();
 		await dailyFileLogs.flush();
 		dailyFileLogs.stop();
-		haElectionService.stop();
-		await haMeshService.stop();
+		stopLegacyClusterMigration();
+		await clusterRuntime.stop().catch(() => undefined);
 		process.exit(exitCode);
 	},
 };

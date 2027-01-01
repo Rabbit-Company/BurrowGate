@@ -9,31 +9,13 @@ const gzipResponse = (description: string): ResponseObject => ({
 const haPaths: Record<string, PathItemObject> = {
 	"/ha/status": {
 		get: {
-			summary: "Get this node's HA cluster status",
+			summary: "Get the cluster status of this server",
 			description:
-				"If HA is disabled instance-wide, returns only `{ enabled: false }`. Otherwise returns this node's role and cluster view - a replica transparently mirrors the primary's own view (nodes, replication sequence, fencing state) when it can reach it, forwarding this request to the primary internally.",
+				"Returns whether this server runs on its own or belongs to a cluster, its role, the current leader and every server of the cluster as this server sees it. A follower answers from its own view.",
 			tags: ["HA cluster"],
 			operationId: "getHaStatus",
 			responses: {
-				"200": jsonResponse("", ref("HaClusterStatus")),
-				"401": errorResponse("Not signed in."),
-				"403": errorResponse("Administrator access required."),
-			},
-		},
-	},
-	"/ha/dead-letters": {
-		get: {
-			summary: "List recently dropped HA replication events",
-			description:
-				"A multi-writer event (a session, a ban, an identity change) the primary genuinely could not apply - not a transient failure, which the originating replica's own retry already covers - is dropped rather than retried forever. Returns the most recent 100. If HA is disabled, or this node is a replica that cannot reach the primary, `deadLetters` is empty.",
-			tags: ["HA cluster"],
-			operationId: "listHaDeadLetters",
-			responses: {
-				"200": jsonResponse("", {
-					type: "object",
-					required: ["enabled", "deadLetters"],
-					properties: { enabled: { type: "boolean" }, deadLetters: { type: "array", items: ref("HaDeadLetter") } },
-				}),
+				"200": jsonResponse("", ref("ClusterStatus")),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required."),
 			},
@@ -41,8 +23,9 @@ const haPaths: Record<string, PathItemObject> = {
 	},
 	"/ha/identity": {
 		put: {
-			summary: "Update this node's HA identity",
-			description: "Changes this node's own cluster-visible name and/or admin URL. Does not trigger a restart.",
+			summary: "Update the name and address of this server",
+			description:
+				"Changes the name this server shows to the cluster and the HTTPS address the other servers reach it at. The other servers connect to the same host on the cluster port. A new name shows on the other servers after this server restarts.",
 			tags: ["HA cluster"],
 			operationId: "updateHaIdentity",
 			requestBody: jsonBody({
@@ -50,12 +33,12 @@ const haPaths: Record<string, PathItemObject> = {
 				required: ["selfAdminUrl"],
 				properties: {
 					nodeName: { type: "string" },
-					selfAdminUrl: { type: "string", description: "This node's own admin URL, as reachable by the rest of the cluster." },
+					selfAdminUrl: { type: "string", description: "The HTTPS address of this dashboard as the other servers reach it." },
 				},
 			}),
 			responses: {
 				"200": jsonResponse("", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),
-				"400": errorResponse("selfAdminUrl is missing, or the update failed validation."),
+				"400": errorResponse("selfAdminUrl is missing or is not a full HTTPS address."),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required, or CSRF validation failed."),
 			},
@@ -63,28 +46,28 @@ const haPaths: Record<string, PathItemObject> = {
 	},
 	"/ha/join": {
 		post: {
-			summary: "Join an existing HA cluster as a replica",
+			summary: "Join a cluster",
 			description:
-				"Redeems a join code minted by the primary (see POST .../ha/join-code) and enrolls this node as a replica. On success, this process schedules its own graceful restart shortly after responding to apply the new HA configuration - the response's `restarting: true` reflects this, not an error.",
+				"Uses a join code from the leader (see POST .../ha/join-code) and makes this server a follower. The sites, rules, users and sessions of this server are replaced with those of the cluster, so the session that made the request ends. The server does not restart.",
 			tags: ["HA cluster"],
 			operationId: "joinHaCluster",
 			requestBody: jsonBody({
 				type: "object",
 				required: ["joinCode", "selfAdminUrl"],
 				properties: {
-					joinCode: { type: "string", description: "One-time code produced by the primary's POST .../ha/join-code." },
-					selfAdminUrl: { type: "string", description: "This node's own admin URL, as reachable by the rest of the cluster." },
+					joinCode: { type: "string", description: "One-time code from POST .../ha/join-code on the leader." },
+					selfAdminUrl: { type: "string", description: "The HTTPS address of this dashboard as the other servers reach it." },
 					nodeName: { type: "string" },
 				},
 			}),
 			responses: {
-				"200": jsonResponse("Joined; this process will restart itself shortly.", {
+				"200": jsonResponse("Joined. Sign in again with an account of the cluster.", {
 					type: "object",
-					required: ["ok", "restarting"],
-					properties: { ok: { type: "boolean", const: true }, restarting: { type: "boolean", const: true } },
+					required: ["ok", "signedOut"],
+					properties: { ok: { type: "boolean", const: true }, signedOut: { type: "boolean", const: true } },
 				}),
 				"400": errorResponse(
-					"Missing joinCode/selfAdminUrl, an invalid or expired join code, or the primary rejected enrollment (e.g. it lacks connectivity majority).",
+					"Missing joinCode or selfAdminUrl, an invalid or expired join code, a master key that differs from the cluster, a database other than SQLite, or the cluster could not be reached.",
 				),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required, or CSRF validation failed."),
@@ -93,18 +76,14 @@ const haPaths: Record<string, PathItemObject> = {
 	},
 	"/ha/leave": {
 		post: {
-			summary: "Leave the HA cluster",
+			summary: "Leave the cluster",
 			description:
-				"Removes this node from the cluster and reverts it to a standalone primary. On success, this process schedules its own graceful restart shortly after responding to apply the change - the response's `restarting: true` reflects this, not an error.",
+				"Takes this server out of its cluster. It keeps the settings it has at that moment and runs on its own from then on. A leader hands the lead to another server first. The server does not restart.",
 			tags: ["HA cluster"],
 			operationId: "leaveHaCluster",
 			responses: {
-				"200": jsonResponse("Left; this process will restart itself shortly.", {
-					type: "object",
-					required: ["ok", "restarting"],
-					properties: { ok: { type: "boolean", const: true }, restarting: { type: "boolean", const: true } },
-				}),
-				"400": errorResponse("Unable to leave the cluster."),
+				"200": jsonResponse("Left the cluster.", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),
+				"400": errorResponse("This server does not belong to a cluster, or it leads and no other server could take over."),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required, or CSRF validation failed."),
 			},
@@ -112,14 +91,30 @@ const haPaths: Record<string, PathItemObject> = {
 	},
 	"/ha/join-code": {
 		post: {
-			summary: "Generate a one-time HA join code",
+			summary: "Create a one-time join code",
 			description:
-				"Primary only. Produces a one-time code (embedding the primary's mesh address, pinned certificate, and epoch) for a new node to redeem via POST .../ha/join. The code expires after a short TTL.",
+				"Creates a code another server uses with POST .../ha/join. A server that runs on its own starts a cluster of one first. A request received on a follower is handed to the leader. The code works once and expires after 15 minutes.",
 			tags: ["HA cluster"],
 			operationId: "createHaJoinCode",
 			responses: {
 				"200": jsonResponse("", { type: "object", required: ["joinCode"], properties: { joinCode: { type: "string" } } }),
-				"400": errorResponse("Only the primary can produce a join code, or this node has no admin URL/shared token configured."),
+				"400": errorResponse("This server has no address saved, or it uses a database other than SQLite."),
+				"401": errorResponse("Not signed in."),
+				"403": errorResponse("Administrator access required, or CSRF validation failed."),
+				"503": errorResponse("No leader can be reached right now."),
+			},
+		},
+	},
+	"/ha/take-over": {
+		post: {
+			summary: "Make this server the leader without the agreement of the others",
+			description:
+				"For a follower whose leader is gone for good. Changes the old leader saved after it lost contact are lost, and the old leader has to leave and join again before it returns. With three or more servers a new leader is chosen without this call.",
+			tags: ["HA cluster"],
+			operationId: "takeOverHaCluster",
+			responses: {
+				"200": jsonResponse("", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),
+				"400": errorResponse("This server does not belong to a cluster."),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required, or CSRF validation failed."),
 			},
@@ -127,37 +122,34 @@ const haPaths: Record<string, PathItemObject> = {
 	},
 	"/ha/promote/{nodeId}": {
 		post: {
-			summary: "Promote a replica to primary",
-			description:
-				"Primary only (a request received on a replica is forwarded to the primary automatically). Triggers failover, making the named node the new primary.",
+			summary: "Hand the lead to another server",
+			description: "Makes the named server the leader. A request received on a follower is handed to the leader. No server restarts.",
 			tags: ["HA cluster"],
 			operationId: "promoteHaNode",
 			parameters: [{ name: "nodeId", in: "path", required: true, schema: { type: "string" } }],
 			responses: {
-				"200": jsonResponse("", {
-					type: "object",
-					required: ["ok", "restarting"],
-					properties: { ok: { type: "boolean", const: true }, restarting: { type: "boolean", const: true } },
-				}),
-				"400": errorResponse("Only the primary can promote a node, or the promotion failed."),
+				"200": jsonResponse("", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),
+				"400": errorResponse("The named server is not connected or could not take over."),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required, or CSRF validation failed."),
+				"503": errorResponse("No leader can be reached right now."),
 			},
 		},
 	},
 	"/ha/nodes/{nodeId}": {
 		delete: {
-			summary: "Forget an offline HA cluster node",
+			summary: "Remove a server from the cluster",
 			description:
-				"Removes a node's record from the cluster membership (a request received on a replica is forwarded to the primary automatically). Intended for a node that is permanently gone - use POST .../ha/promote/{nodeId} instead if you want it replaced as primary.",
+				"Takes the named server out of the cluster. A request received on a follower is handed to the leader. Use POST .../ha/leave on that server before it joins again.",
 			tags: ["HA cluster"],
 			operationId: "forgetHaNode",
 			parameters: [{ name: "nodeId", in: "path", required: true, schema: { type: "string" } }],
 			responses: {
 				"200": jsonResponse("", { type: "object", required: ["ok"], properties: { ok: { type: "boolean", const: true } } }),
-				"400": errorResponse("Unable to forget the node."),
+				"400": errorResponse("Unable to remove the server."),
 				"401": errorResponse("Not signed in."),
 				"403": errorResponse("Administrator access required, or CSRF validation failed."),
+				"503": errorResponse("No leader can be reached right now."),
 			},
 		},
 	},

@@ -20,7 +20,7 @@ BurrowGate rejects requests that present a `bgat_` credential outside `/_burrowg
 Two things work differently than a browser session:
 
 - **No CSRF header required.** The dashboard's CSRF check (same-origin plus a custom header) exists to stop a browser from replaying a signed-in user's cookie cross-site. It doesn't apply to an explicit bearer token, which a browser can't forge on a script's behalf, so a full-access token can call mutating endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) without `Origin` matching the dashboard host or the `X-BurrowGate-Admin` header.
-- **Works across HA replicas.** A mutation sent to a replica node is forwarded to the primary with the bearer token intact, the same way a session cookie is forwarded.
+- **Works on every server of a cluster.** A mutation sent to a follower is forwarded to the leader with the bearer token intact, the same way a session cookie is forwarded.
 
 Because the token carries the real owner's role and permissions, everything else about authorization is unchanged: administrator-only endpoints (user management, DNS providers, firewall sync, HA cluster admin, and so on) still require the owning account to be an administrator, and site/stream-scoped endpoints still check that account's own per-site/per-stream permission level.
 
@@ -111,6 +111,6 @@ Reads use persisted metrics and do not flush queues or modify configuration, ses
 
 ## High availability
 
-Creation and revocation follow the existing primary forwarding, write barrier, and durability reporting. Token hashes (and their scope) are included in HA snapshots and replicated changes. A full-access token's mutating requests are forwarded to the primary with the bearer credential intact, the same way a session cookie is. Use the primary dashboard URL for integrations when revocation must be observed immediately. Replicas can accept previously valid credentials until their replication catches up. Metrics describe the node being polled, as in its dashboard. Upgrade all nodes before using the new token entity.
+Tokens are shared by every server of a [cluster](HIGH_AVAILABILITY.md). Creating or revoking one on a follower is forwarded to the leader, and so are the mutating requests of a full-access token, with the bearer credential intact. A revoked token stops working on every connected server right away. A follower that cannot reach the leader accepts it until the connection is back. Metrics describe the server being polled, as in its dashboard.
 
 See [the TRMNL recipe](../trmnl/README.md) for device setup.

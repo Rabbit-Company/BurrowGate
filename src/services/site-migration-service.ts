@@ -24,6 +24,7 @@
  */
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { clusterLeads } from "../cluster/gate.ts";
 import { config } from "../config.ts";
 import {
 	SITE_MIGRATION_CONFIG_TABLES,
@@ -843,8 +844,8 @@ async function readBodyLimited(request: Request, maxBytes: number): Promise<Uint
 const INVALID_CODE = "This migration code is not valid. Create a new one on the receiving BurrowGate.";
 
 export async function receiveOffer(request: Request, sourceIp: string): Promise<{ offer: SiteMigrationOfferRecord; manifest: SiteMigrationManifest }> {
-	if (config.ha.enabled && config.ha.role === "replica") {
-		throw new SiteMigrationError("This BurrowGate node is an HA replica. Send the migration to the primary's address instead.", 409);
+	if (!clusterLeads()) {
+		throw new SiteMigrationError("This BurrowGate server does not lead its cluster. Send the migration to the address of the leader instead.", 409);
 	}
 	await sweepSiteMigrations();
 

@@ -8,7 +8,7 @@ import { isFullAccessTokenRequest } from "../services/api-token-service.ts";
 import { dnsProvidersPage } from "../ui/dns-providers-page.ts";
 import { repository } from "../db/repository.ts";
 import { htmlResponse, jsonResponse, sameOriginRequest } from "../utils/http.ts";
-import { forwardToPrimaryIfReplica } from "./ha-forward.ts";
+import { forwardToLeaderIfFollower } from "./cluster-forward.ts";
 
 async function guard(request: Request): Promise<Response | { user: AuthenticatedAdmin }> {
 	const user = await resolveRequestAdmin(request);
@@ -45,7 +45,7 @@ export function registerDnsAdminRoutes(app: Web<any>): void {
 		const { user } = guarded;
 		const forbidden = requireAdministrator(user);
 		if (forbidden) return forbidden;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
 			const record = await createDnsProvider((await ctx.req.json()) as never);
@@ -71,7 +71,7 @@ export function registerDnsAdminRoutes(app: Web<any>): void {
 		const { user } = guarded;
 		const forbidden = requireAdministrator(user);
 		if (forbidden) return forbidden;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
 			const record = await updateDnsProvider(ctx.params.id, (await ctx.req.json()) as never);
@@ -97,7 +97,7 @@ export function registerDnsAdminRoutes(app: Web<any>): void {
 		const { user } = guarded;
 		const forbidden = requireAdministrator(user);
 		if (forbidden) return forbidden;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
 			await deleteDnsProvider(ctx.params.id);

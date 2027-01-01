@@ -6,11 +6,10 @@ import { isFullAccessTokenRequest } from "../services/api-token-service.ts";
 import { crowdSecService, saveCrowdSecSettings } from "../services/crowdsec-service.ts";
 import { testAppSecConnection } from "../services/crowdsec-appsec-service.ts";
 import { asnForStorage, countryCodeForStorage } from "../services/geoip-service.ts";
-import { withDurability } from "../services/ha-mesh-service.ts";
 import { getAdminSession } from "../services/session-service.ts";
 import { crowdSecPage } from "../ui/crowdsec-page.ts";
 import { htmlResponse, jsonResponse, sameOriginRequest } from "../utils/http.ts";
-import { forwardToPrimaryIfReplica } from "./ha-forward.ts";
+import { forwardToLeaderIfFollower } from "./cluster-forward.ts";
 
 async function guard(request: Request): Promise<Response | { user: AuthenticatedAdmin }> {
 	const user = await resolveRequestAdmin(request);
@@ -47,7 +46,7 @@ export function registerCrowdSecAdminRoutes(app: Web<any>): void {
 		const { user } = guarded;
 		const forbidden = requireAdministrator(user);
 		if (forbidden) return forbidden;
-		const forwarded = await forwardToPrimaryIfReplica(ctx.req);
+		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
 			const body = (await ctx.req.json()) as Record<string, unknown>;
@@ -60,7 +59,7 @@ export function registerCrowdSecAdminRoutes(app: Web<any>): void {
 				summary: status.enabled ? `Enabled the CrowdSec integration against ${status.lapiUrl}` : "Disabled the CrowdSec integration",
 				ip: getClientIp(ctx) ?? "unknown",
 			});
-			return jsonResponse(await withDurability(status));
+			return jsonResponse(status);
 		} catch (error) {
 			return jsonResponse({ error: error instanceof Error ? error.message : "Unable to save the CrowdSec settings" }, 400);
 		}

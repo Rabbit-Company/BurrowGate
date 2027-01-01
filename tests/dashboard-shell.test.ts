@@ -6,7 +6,7 @@ import { versionStatus } from "../src/ui/dashboard-shell.ts";
 import { crowdSecPage } from "../src/ui/crowdsec-page.ts";
 import { dnsProvidersPage } from "../src/ui/dns-providers-page.ts";
 import { firewallSyncPage } from "../src/ui/firewall-sync-page.ts";
-import { haClusterPage } from "../src/ui/ha-cluster-page.ts";
+import { clusterPage } from "../src/ui/cluster-page.ts";
 import { hostPage } from "../src/ui/host-page.ts";
 import { logPage } from "../src/ui/log-page.ts";
 import { notificationsPage } from "../src/ui/notifications-page.ts";
@@ -20,7 +20,7 @@ const PAGES: Array<{ name: string; href: string; render: () => string }> = [
 	{ name: "CrowdSec", href: "/_burrowgate/admin/crowdsec", render: crowdSecPage },
 	{ name: "Host", href: "/_burrowgate/admin/host", render: hostPage },
 	{ name: "DNS Providers", href: "/_burrowgate/admin/dns-providers", render: dnsProvidersPage },
-	{ name: "Cluster", href: "/_burrowgate/admin/cluster", render: haClusterPage },
+	{ name: "Cluster", href: "/_burrowgate/admin/cluster", render: clusterPage },
 	{ name: "Migrations", href: "/_burrowgate/admin/migrations", render: siteMigrationsPage },
 	{ name: "Logs", href: "/_burrowgate/admin/logs", render: logPage },
 	{ name: "Notifications", href: "/_burrowgate/admin/notifications", render: notificationsPage },

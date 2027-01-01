@@ -15,6 +15,7 @@ import { bindMetricsActions } from "./metrics.js";
 import { closeAllModals, closeModal } from "./modals.js";
 import { bindOriginsActions, handleOriginsClick } from "./origins.js";
 import { bindPolicyControlsActions } from "./policy-controls.js";
+import { bindRequestDetail, handleRequestDetailClick } from "./request-detail.js";
 import { bindRoutesActions, handleRoutesClick } from "./routes.js";
 import { bindRulesActions, handleRulesClick, loadRules, selectedRuleIds, updateBulkUnbanRulesButton } from "./rules.js";
 import { bindSessionsActions, handleSessionsClick, loadSessions } from "./sessions.js";
@@ -47,6 +48,7 @@ export function bindSortButtons() {
 
 async function handleBodyClick(event) {
 	if (await handleTrafficClick(event)) return;
+	if (await handleRequestDetailClick(event)) return;
 	if (await handleBandwidthClick(event)) return;
 	if (await handleSessionsClick(event)) return;
 	if (await handleRulesClick(event)) return;
@@ -92,10 +94,7 @@ export function bindActions() {
 		["auditSearch", "audit-log"],
 	])
 		enhanceSearchInput(inputId, schemaId);
-	byId("eventDetailBody").addEventListener("search-clause-added", (event) => {
-		closeModal("event");
-		showToast(`Search updated: ${event.detail.clause}`);
-	});
+	bindRequestDetail();
 	document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => setActiveTab(tab.dataset.tab)));
 	document.querySelectorAll(".modal-overlay").forEach((overlay) => {
 		overlay.addEventListener("click", (event) => {

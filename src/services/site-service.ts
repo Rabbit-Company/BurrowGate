@@ -1,3 +1,4 @@
+import { clusterLeads } from "../cluster/gate.ts";
 import { challengeRegistry } from "../challenges/index.ts";
 import { config, parseIpExtractionPreset } from "../config.ts";
 import { repository } from "../db/repository.ts";
@@ -953,7 +954,7 @@ export async function resolveSiteForHost(host: string): Promise<SiteRecord | nul
 }
 
 export async function seedDefaultSite(): Promise<void> {
-	if (config.ha.enabled && config.ha.role === "replica") return;
+	if (!clusterLeads()) return;
 	if (!config.seedDefaultSite || (await repository.allSites()).length) return;
 	await createSite({
 		name: config.defaultSite.name,

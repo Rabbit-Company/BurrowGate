@@ -255,30 +255,4 @@ describe("read-only monitoring API tokens", () => {
 		expect(JSON.stringify([traffic, cache, latency, geography])).not.toContain("private-path");
 		expect(JSON.stringify([traffic, cache, latency, geography])).not.toContain("192.0.2.1");
 	});
-
-	test("HA snapshots and changelog replication preserve token creation and revocation", async () => {
-		const { user } = await account();
-		const previousEnabled = config.ha.enabled;
-		const previousRole = config.ha.role;
-		try {
-			config.ha.enabled = true;
-			config.ha.role = "primary";
-			const created = await createApiToken(user.id, { name: "Replicated", scope: "monitoring" });
-			const snapshot = await repository.fullSnapshot();
-			const tokenRow = snapshot.rows.find((row) => row.entity_type === "api_token" && row.entity_id === created.id);
-			expect(tokenRow).toBeDefined();
-			expect(tokenRow!.payload_json).not.toContain(created.token);
-			await repository.deleteApiToken(created.id, user.id);
-			const rows =
-				(await db`SELECT * FROM replication_changelog WHERE entity_type='api_token' AND entity_id=${created.id} ORDER BY seq`) as ReplicationChangelogRow[];
-			expect(rows.map((row) => row.op)).toEqual(["insert", "delete"]);
-			await repository.applyReplicatedChange(rows[0]!);
-			expect((await repository.apiTokensForUser(user.id)).map((t) => t.id)).toContain(created.id);
-			await repository.applyReplicatedChange(rows[1]!);
-			expect((await repository.apiTokensForUser(user.id)).map((t) => t.id)).not.toContain(created.id);
-		} finally {
-			config.ha.enabled = previousEnabled;
-			config.ha.role = previousRole;
-		}
-	});
 });

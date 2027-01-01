@@ -149,10 +149,10 @@ When several decisions could cover one visitor, the most specific wins: an exact
 
 ## High availability
 
-**Decisions are node-local.** Every node in a cluster polls the Local API itself and keeps its own copy in memory. Decisions are never written to the database and never replicated. Two consequences:
+**Each server keeps its own decisions.** Every server in a cluster polls the Local API itself and keeps its own copy in memory. Decisions are never written to the database and never shared. Two consequences:
 
-- A replica keeps enforcing CrowdSec decisions even when the primary is unreachable.
-- The connection settings _are_ replicated, so every node dials the same Local API and you configure it once.
+- A follower keeps enforcing CrowdSec decisions even when the leader is unreachable.
+- The connection settings _are_ shared, so every server dials the same Local API and you configure it once.
 
 Give each node its own bouncer key (`cscli bouncers add burrowgate-node-1`, and so on) so `cscli metrics` can tell them apart. The dashboard's counters and the **Resync now** button apply to whichever node answers the request.
 

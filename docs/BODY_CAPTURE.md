@@ -76,11 +76,12 @@ being decompressed.
 
 ## Viewing captured bodies
 
-Click any row in the dashboard's **Recent Traffic** table to open its full detail:
-timing, IP, decision, cache and protection status, origin, referrer, and when
-present, the captured request and response bodies with their content type and a
-truncation indicator. A row without a captured body (capture disabled, expired, or
-the content type wasn't allowed) shows that explicitly rather than an empty box.
+Click any row in the dashboard's **Recent Traffic** table to open its full detail.
+The **Overview** tab shows timing, IP, decision, cache and protection status, origin
+and referrer. The **Request** and **Response** tabs show the captured bodies, when
+present, with their content type, a truncation indicator and a **Copy** button. A row
+without a captured body (capture disabled, expired, or the content type wasn't
+allowed) shows that explicitly rather than an empty box.
 
 The traffic list itself never transfers captured body text. It's only fetched when
 a row's detail is opened.

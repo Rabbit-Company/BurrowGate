@@ -1,3 +1,4 @@
+import { clusterLeads } from "../cluster/gate.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import { repository } from "../db/repository.ts";
@@ -308,7 +309,7 @@ export async function clearAdminUserAllowlist(userId: string): Promise<AdminUser
 
 export async function clearAllowlistFromEnvironment(): Promise<void> {
 	const username = config.admin.allowlistResetUsername;
-	if (!username || (config.ha.enabled && config.ha.role === "replica")) return;
+	if (!username) return;
 	const user = await repository.adminUserByUsername(username);
 	if (!user) {
 		Logger.warn("BG_ADMIN_ALLOWLIST_RESET names a user that does not exist", { username });
@@ -338,7 +339,7 @@ export async function regenerateOwnRecoveryCodes(userId: string, totpCode: unkno
 }
 
 export async function ensureBootstrapAdministrator(): Promise<void> {
-	if (config.ha.enabled && config.ha.role === "replica") return;
+	if (!clusterLeads()) return;
 	if (await repository.anyAdminUserExists()) return;
 	const username = config.admin.username;
 	const path = join(config.dataDirectory, "bootstrap-admin-password.txt");

@@ -34,10 +34,11 @@ before it passed are unaffected.
 ## Viewing captured headers
 
 Click any row in the dashboard's **Recent Traffic** table to open its full
-detail. Captured request and response headers are listed alongside the
-captured body, if any, with redacted values shown as a badge instead of their
-value. A row without captured headers (capture disabled, expired, or none
-were sent) shows that explicitly.
+detail. Captured request headers are listed on the **Request** tab and
+response headers on the **Response** tab, each above the captured body, if
+any, with redacted values shown as a badge instead of their value. Each list
+has a **Copy** button. A row without captured headers (capture disabled,
+expired, or none were sent) shows that explicitly.
 
 ## Security note
 

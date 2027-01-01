@@ -225,34 +225,6 @@ describe("site migration end to end", () => {
 		expect(done?.bundle_path).toBeNull();
 		expect(await Bun.file(offer!.bundle_path!).exists()).toBe(false);
 	});
-
-	test("writes a changelog entry for every replicated row when the destination is an HA primary", async () => {
-		const source = await createSourceSite();
-		const code = await destinationCode();
-		deliverLocally(source);
-		const sent = await sendSites(code, [source.siteId], false);
-
-		useKey(DESTINATION_KEY);
-		const previous = { enabled: config.ha.enabled, role: config.ha.role };
-		config.ha.enabled = true;
-		config.ha.role = "primary";
-		try {
-			const start = Number(((await db`SELECT COALESCE(MAX(seq), 0) AS seq FROM replication_changelog`)[0] as { seq: number }).seq);
-			await acceptOffer(sent.offerId, "dest-admin");
-			const entries = (await db`SELECT entity_type, entity_id FROM replication_changelog WHERE seq > ${start}`) as Array<{
-				entity_type: string;
-				entity_id: string;
-			}>;
-			const types = new Set(entries.map((entry) => entry.entity_type));
-			for (const type of ["site", "site_origin", "site_tls_settings", "certificate", "route_policy", "route_ip_rule", "ip_rule", "dns_provider"]) {
-				expect(types.has(type)).toBe(true);
-			}
-			expect(entries.some((entry) => entry.entity_type === "site" && entry.entity_id === source.siteId)).toBe(true);
-		} finally {
-			config.ha.enabled = previous.enabled;
-			config.ha.role = previous.role;
-		}
-	});
 });
 
 describe("site migration delivery security", () => {

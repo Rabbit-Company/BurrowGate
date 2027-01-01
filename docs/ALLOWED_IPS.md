@@ -23,7 +23,7 @@ A refused password sign-in shows the same message as a wrong password, so the pa
 
 Another administrator can open **Users** and press **Clear allowed IPs** next to your account.
 
-If no other administrator can sign in, set `BG_ADMIN_ALLOWLIST_RESET` to your username and restart BurrowGate. At startup it clears that user's list and writes an audit entry to the log. Remove the variable afterwards, because every restart clears the list again while it is set. In a high-availability cluster, set it on the primary.
+If no other administrator can sign in, set `BG_ADMIN_ALLOWLIST_RESET` to your username and restart BurrowGate. At startup it clears that user's list and writes an audit entry to the log. Remove the variable afterwards, because every restart clears the list again while it is set. In a high-availability cluster, set it on any one server. The list is cleared once that server reaches the leader.
 
 ## Access-list members
 

@@ -1,7 +1,6 @@
 import { config, type HaRole } from "../config.ts";
-import { MEMBERSHIP_SHRINK_GRACE_MS } from "../ha-timing.ts";
+import { CLUSTER_WRITE_METHODS, clusterLeads, clusterWrite, noteClusterChange } from "../cluster/gate.ts";
 import { BOT_CATALOG } from "../services/bot-service.ts";
-import { haPrimaryWriteBarrier } from "../services/ha-write-barrier.ts";
 import { db } from "./client.ts";
 import { searchSql } from "./search-sql.ts";
 import type { SearchNode } from "../services/search-query.ts";
@@ -493,27 +492,6 @@ function isSqliteDatabase(): boolean {
 	return config.databaseUrl.startsWith("sqlite") || config.databaseUrl.startsWith("file") || config.databaseUrl === ":memory:";
 }
 
-const TRANSIENT_POSTGRES_SQLSTATES = new Set(["40001", "40P01", "53300", "53400", "57P03", "08000", "08001", "08003", "08004", "08006"]);
-const TRANSIENT_MYSQL_CODES = new Set([
-	"ER_LOCK_DEADLOCK",
-	"ER_LOCK_WAIT_TIMEOUT",
-	"ER_LOCK_TIMEOUT",
-	"ER_CON_COUNT_ERROR",
-	"PROTOCOL_CONNECTION_LOST",
-	"PROTOCOL_SEQUENCE_TIMEOUT",
-	"ECONNREFUSED",
-	"ECONNRESET",
-	"ETIMEDOUT",
-]);
-const TRANSIENT_SQLITE_CODES = new Set(["SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_INTERRUPT", "SQLITE_PROTOCOL"]);
-
-export function isTransientDatabaseError(error: unknown): boolean {
-	if (error instanceof Bun.SQL.PostgresError) return TRANSIENT_POSTGRES_SQLSTATES.has(error.code);
-	if (error instanceof Bun.SQL.MySQLError) return TRANSIENT_MYSQL_CODES.has(error.code);
-	if (error instanceof Bun.SQL.SQLiteError) return TRANSIENT_SQLITE_CODES.has(error.code);
-	return false;
-}
-
 function deletedRowCount(result: unknown): number {
 	const metadata = result as { count?: number | null; affectedRows?: number | null };
 	return toNumber(metadata.count ?? metadata.affectedRows);
@@ -681,64 +659,25 @@ export type MultiWriterEntityType =
 	| "admin_site_permission"
 	| "admin_stream_permission";
 
-function assertPrimaryWritable(action: string): void {
-	if (config.ha.enabled && config.ha.role === "replica") {
-		throw new Error(`Replica nodes cannot write ${action} directly - writes must go through the primary`);
-	}
-	if (config.ha.enabled && config.ha.role === "primary" && config.ha.versionMismatchNodes.length > 0) {
-		const versions = config.ha.versionMismatchNodes.map((node) => `${node.name} (${node.version})`).join(", ");
-		throw new Error(`Cannot write ${action} while HA cluster versions differ from this primary: ${versions}`);
-	}
-
-	if (config.ha.fencedForPromotion && !haPrimaryWriteBarrier.hasActiveLease()) {
-		throw new Error(`Cannot write ${action} right now - this node is promoting a replica and will restart shortly, try again in a moment`);
-	}
-}
-
-async function acquireChangelogOrderingLock(tx: TransactionSQL): Promise<void> {
-	if (isSqliteDatabase()) return;
-	await tx`SELECT id FROM replication_changelog_lock WHERE id=1 FOR UPDATE`;
-}
-
 async function appendChangelogEntry(
-	tx: TransactionSQL,
+	_tx: TransactionSQL,
 	entityType: ReplicatedEntityType,
 	entityId: string,
-	op: "insert" | "update" | "delete",
-	payload: object | null,
+	_op: "insert" | "update" | "delete",
+	_payload: object | null,
 ): Promise<void> {
-	if (!config.ha.enabled) return;
-	await acquireChangelogOrderingLock(tx);
-	await tx`INSERT INTO replication_changelog (entity_type,entity_id,op,payload_json,created_at) VALUES (${entityType},${entityId},${op},${payload === null ? null : JSON.stringify(payload)},${Date.now()})`;
-	const seqRows = (await tx`SELECT MAX(seq) AS max_seq FROM replication_changelog`) as Array<{ max_seq: number | null }>;
-	const stateRows = (await tx`SELECT high_watermark FROM replication_changelog_state WHERE id=1`) as Array<{ high_watermark: number }>;
-	const highWatermark = Math.max(Number(seqRows[0]?.max_seq ?? 0), Number(stateRows[0]?.high_watermark ?? 0));
-	await tx`UPDATE replication_changelog_state SET high_watermark=${highWatermark} WHERE id=1`;
-}
-
-async function applyRecentMaxMemberCount(tx: TransactionSQL, count: number): Promise<void> {
-	const now = Date.now();
-	await tx`UPDATE ha_cluster_config SET
-		recent_max_member_count = CASE WHEN recent_max_member_count IS NULL OR ${count} >= recent_max_member_count OR ${now} - COALESCE(recent_max_member_count_at, 0) >= ${MEMBERSHIP_SHRINK_GRACE_MS} THEN ${count} ELSE recent_max_member_count END,
-		recent_max_member_count_at = CASE WHEN recent_max_member_count IS NULL OR ${count} >= recent_max_member_count OR ${now} - COALESCE(recent_max_member_count_at, 0) >= ${MEMBERSHIP_SHRINK_GRACE_MS} THEN ${now} ELSE recent_max_member_count_at END,
-		updated_at = ${now}
-		WHERE id=1`;
+	noteClusterChange(entityType, entityId);
 }
 
 async function replicateSessionChange(
-	tx: TransactionSQL,
+	_tx: TransactionSQL,
 	entityType: MultiWriterEntityType,
 	entityId: string,
-	op: "insert" | "update" | "delete",
-	relayPayload: object | null,
-	primaryPayload: object | null = relayPayload,
+	_op: "insert" | "update" | "delete",
+	_relayPayload: object | null,
+	_primaryPayload: object | null = null,
 ): Promise<void> {
-	if (!config.ha.enabled) return;
-	if (config.ha.role === "primary") {
-		await appendChangelogEntry(tx, entityType, entityId, op, primaryPayload);
-		return;
-	}
-	await tx`INSERT INTO session_relay_outbox (entity_type,entity_id,op,payload_json,created_at) VALUES (${entityType},${entityId},${op},${relayPayload === null ? null : JSON.stringify(relayPayload)},${Date.now()})`;
+	noteClusterChange(entityType, entityId);
 }
 
 const ADMIN_USER_MUTABLE_FIELDS = [
@@ -767,332 +706,12 @@ const ACCESS_USER_MUTABLE_FIELDS = [
 	"allowed_ips",
 ] as const;
 const RELAY_PATCH_MARKER = "burrowgate-ha-field-patch-v1";
-const RELAY_EVENT_MARKER = "burrowgate-ha-relay-event-v1";
 
 function relayFieldPatch<T extends Record<string, unknown>>(before: T | undefined, after: T, fields: readonly string[]): object {
 	const changes: Record<string, unknown> = {};
 	for (const field of fields) if (!before || !Object.is(before[field], after[field])) changes[field] = after[field];
 	return { __haRelayPatch: RELAY_PATCH_MARKER, changes };
 }
-
-function parseRelayFieldPatch(payload: object | null, allowedFields: readonly string[]): Record<string, unknown> | null {
-	const envelope = payload as { __haRelayPatch?: unknown; changes?: unknown } | null;
-	if (
-		!envelope ||
-		envelope.__haRelayPatch !== RELAY_PATCH_MARKER ||
-		!envelope.changes ||
-		typeof envelope.changes !== "object" ||
-		Array.isArray(envelope.changes)
-	)
-		return null;
-	const changes = envelope.changes as Record<string, unknown>;
-	if (Object.keys(changes).some((field) => !allowedFields.includes(field))) throw new Error("Invalid field in HA identity patch");
-	return changes;
-}
-
-async function applyChangelogRow(
-	transaction: TransactionSQL,
-	entityType: ReplicatedEntityType,
-	entityId: string,
-	row: Record<string, unknown> | null,
-	localNodeId?: string,
-): Promise<void> {
-	const relayEvent = row as {
-		__haRelayEvent?: unknown;
-		nodeId?: unknown;
-		relayId?: unknown;
-		op?: unknown;
-		payload?: unknown;
-		watermark?: unknown;
-	} | null;
-	if (relayEvent?.__haRelayEvent === RELAY_EVENT_MARKER) {
-		const watermark = relayEvent.watermark as { node_id?: unknown; last_relay_id?: unknown; updated_at?: unknown } | null;
-		if (
-			typeof relayEvent.nodeId !== "string" ||
-			!Number.isSafeInteger(relayEvent.relayId) ||
-			!["insert", "update", "delete"].includes(String(relayEvent.op)) ||
-			watermark?.node_id !== relayEvent.nodeId ||
-			Number(watermark?.last_relay_id) !== Number(relayEvent.relayId) ||
-			!Number.isFinite(Number(watermark?.updated_at))
-		) {
-			throw new Error("Invalid HA relay event in changelog");
-		}
-		const op = relayEvent.op as "insert" | "update" | "delete";
-		const payload = op === "delete" ? null : (relayEvent.payload as Record<string, unknown> | null);
-
-		if (relayEvent.nodeId !== localNodeId) await applyChangelogRow(transaction, entityType, entityId, payload);
-		await transaction`DELETE FROM replication_relay_watermarks WHERE node_id=${relayEvent.nodeId}`;
-		await transaction`INSERT INTO replication_relay_watermarks ${transaction(watermark as Record<string, unknown>)}`;
-		return;
-	}
-	switch (entityType) {
-		case "site":
-			await transaction`DELETE FROM sites WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO sites ${transaction(row)}`;
-			return;
-		case "site_origin":
-			await transaction`DELETE FROM site_origins WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO site_origins ${transaction(row)}`;
-			return;
-		case "route_policy":
-			await transaction`DELETE FROM route_policies WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO route_policies ${transaction(row)}`;
-			return;
-		case "route_ip_rule":
-			await transaction`DELETE FROM route_ip_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO route_ip_rules ${transaction(row)}`;
-			return;
-		case "route_country_rule":
-			await transaction`DELETE FROM route_country_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO route_country_rules ${transaction(row)}`;
-			return;
-		case "route_asn_rule":
-			await transaction`DELETE FROM route_asn_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO route_asn_rules ${transaction(row)}`;
-			return;
-		case "dns_provider":
-			await transaction`DELETE FROM dns_providers WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO dns_providers ${transaction(row)}`;
-			return;
-		case "api_token":
-			await transaction`DELETE FROM api_tokens WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO api_tokens ${transaction(row)}`;
-			return;
-		case "admin_session":
-			await transaction`DELETE FROM admin_sessions WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO admin_sessions ${transaction(row)}`;
-			return;
-		case "access_session":
-			await transaction`DELETE FROM access_sessions WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO access_sessions ${transaction(row)}`;
-			return;
-		case "certificate":
-			await transaction`DELETE FROM certificates WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO certificates ${transaction(row)}`;
-			return;
-
-		case "site_tls_settings":
-			await transaction`DELETE FROM site_tls_settings WHERE site_id=${entityId}`;
-			if (row) await transaction`INSERT INTO site_tls_settings ${transaction(row)}`;
-			return;
-
-		case "acme_http_challenge":
-			await transaction`DELETE FROM acme_http_challenges WHERE token=${entityId}`;
-			if (row) await transaction`INSERT INTO acme_http_challenges ${transaction(row)}`;
-			return;
-		case "ip_rule":
-			await transaction`DELETE FROM ip_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO ip_rules ${transaction(row)}`;
-			return;
-		case "country_rule":
-			await transaction`DELETE FROM country_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO country_rules ${transaction(row)}`;
-			return;
-		case "asn_rule":
-			await transaction`DELETE FROM asn_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO asn_rules ${transaction(row)}`;
-			return;
-		case "site_access_settings":
-			await transaction`DELETE FROM site_access_settings WHERE site_id=${entityId}`;
-			if (row) await transaction`INSERT INTO site_access_settings ${transaction(row)}`;
-			return;
-		case "admin_sso_settings":
-			await transaction`DELETE FROM admin_sso_settings WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO admin_sso_settings ${transaction(row)}`;
-			return;
-		case "site_sso_settings":
-			await transaction`DELETE FROM site_sso_settings WHERE site_id=${entityId}`;
-			if (row) await transaction`INSERT INTO site_sso_settings ${transaction(row)}`;
-			return;
-		case "admin_user":
-			await transaction`DELETE FROM admin_users WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO admin_users ${transaction(row)}`;
-			return;
-		case "access_user":
-			await transaction`DELETE FROM access_users WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO access_users ${transaction(row)}`;
-			return;
-		case "admin_recovery_code":
-			await transaction`DELETE FROM admin_recovery_codes WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO admin_recovery_codes ${transaction(row)}`;
-			return;
-		case "admin_webauthn_credential":
-			await transaction`DELETE FROM admin_webauthn_credentials WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO admin_webauthn_credentials ${transaction(row)}`;
-			return;
-		case "access_webauthn_credential":
-			await transaction`DELETE FROM access_webauthn_credentials WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO access_webauthn_credentials ${transaction(row)}`;
-			return;
-
-		case "site_access_user": {
-			const [siteId, userId] = entityId.split(":");
-			await transaction`DELETE FROM site_access_users WHERE site_id=${siteId} AND user_id=${userId}`;
-			if (row) await transaction`INSERT INTO site_access_users ${transaction(row)}`;
-			return;
-		}
-		case "relay_watermark":
-			await transaction`DELETE FROM replication_relay_watermarks WHERE node_id=${entityId}`;
-			if (row) await transaction`INSERT INTO replication_relay_watermarks ${transaction(row)}`;
-			return;
-
-		case "admin_site_permission": {
-			const [userId, siteId] = entityId.split(":");
-			await transaction`DELETE FROM admin_user_site_permissions WHERE user_id=${userId} AND site_id=${siteId}`;
-			if (row) await transaction`INSERT INTO admin_user_site_permissions ${transaction(row)}`;
-			return;
-		}
-
-		case "admin_stream_permission": {
-			const [userId, streamId] = entityId.split(":");
-			await transaction`DELETE FROM admin_user_stream_permissions WHERE user_id=${userId} AND stream_id=${streamId}`;
-			if (row) await transaction`INSERT INTO admin_user_stream_permissions ${transaction(row)}`;
-			return;
-		}
-
-		case "stream":
-			await transaction`DELETE FROM stream_bindings WHERE stream_id=${entityId}`;
-			await transaction`DELETE FROM streams WHERE id=${entityId}`;
-			if (row) {
-				await transaction`INSERT INTO streams ${transaction(row)}`;
-				if (row.tcp_enabled === 1)
-					await transaction`INSERT INTO stream_bindings (stream_id,protocol,incoming_port) VALUES (${entityId},'tcp',${row.incoming_port as number})`;
-				if (row.udp_enabled === 1)
-					await transaction`INSERT INTO stream_bindings (stream_id,protocol,incoming_port) VALUES (${entityId},'udp',${row.incoming_port as number})`;
-			}
-			return;
-		case "stream_ip_rule":
-			await transaction`DELETE FROM stream_ip_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO stream_ip_rules ${transaction(row)}`;
-			return;
-		case "stream_country_rule":
-			await transaction`DELETE FROM stream_country_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO stream_country_rules ${transaction(row)}`;
-			return;
-		case "stream_asn_rule":
-			await transaction`DELETE FROM stream_asn_rules WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO stream_asn_rules ${transaction(row)}`;
-			return;
-		case "firewall_sync_provider":
-			await transaction`DELETE FROM firewall_sync_providers WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO firewall_sync_providers ${transaction(row)}`;
-			return;
-		case "firewall_sync_whitelist_cidr":
-			await transaction`DELETE FROM firewall_sync_whitelist_cidrs WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO firewall_sync_whitelist_cidrs ${transaction(row)}`;
-			return;
-		case "crowdsec_settings":
-			await transaction`DELETE FROM crowdsec_settings WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO crowdsec_settings ${transaction(row)}`;
-			return;
-		case "pending_change":
-			await transaction`DELETE FROM pending_changes WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO pending_changes ${transaction(row)}`;
-			return;
-		case "acme_account":
-			await transaction`DELETE FROM acme_accounts WHERE id=${entityId}`;
-			if (row) await transaction`INSERT INTO acme_accounts ${transaction(row)}`;
-			return;
-		case "ha_cluster_member":
-			await transaction`DELETE FROM ha_cluster_members WHERE node_id=${entityId}`;
-			if (row) await transaction`INSERT INTO ha_cluster_members ${transaction(row)}`;
-			return;
-		default:
-			throw new Error(`Unknown replicated entity type: ${String(entityType)}`);
-	}
-}
-
-async function applyMultiWriterMutation(
-	transaction: TransactionSQL,
-	entityType: MultiWriterEntityType,
-	entityId: string,
-	op: "insert" | "update" | "delete",
-	payload: object | null,
-): Promise<Record<string, unknown> | null> {
-	let appliedPayload = payload as Record<string, unknown> | null;
-	if (op === "update" && entityType === "admin_user") {
-		const changes = parseRelayFieldPatch(payload, ADMIN_USER_MUTABLE_FIELDS);
-		if (changes) {
-			const current = (await transaction`SELECT * FROM admin_users WHERE id=${entityId} LIMIT 1`) as Array<Record<string, unknown>>;
-			if (!current[0]) throw new Error(`Cannot apply an HA patch to missing admin user ${entityId}`);
-			appliedPayload = { ...current[0], ...changes, updated_at: Math.max(Date.now(), Number(current[0].updated_at ?? 0) + 1) };
-		}
-	} else if (op === "update" && entityType === "access_user") {
-		const changes = parseRelayFieldPatch(payload, ACCESS_USER_MUTABLE_FIELDS);
-		if (changes) {
-			const current = (await transaction`SELECT * FROM access_users WHERE id=${entityId} LIMIT 1`) as Array<Record<string, unknown>>;
-			if (!current[0]) throw new Error(`Cannot apply an HA patch to missing access user ${entityId}`);
-			appliedPayload = { ...current[0], ...changes, updated_at: Math.max(Date.now(), Number(current[0].updated_at ?? 0) + 1) };
-		}
-	}
-	await applyChangelogRow(transaction, entityType, entityId, op === "delete" ? null : appliedPayload);
-	return op === "delete" ? null : appliedPayload;
-}
-
-async function reapplyPendingSessionRelays(transaction: TransactionSQL): Promise<void> {
-	const identityRows = (await transaction`SELECT node_uuid FROM ha_node_identity WHERE id=1 LIMIT 1`) as Array<{ node_uuid: string }>;
-	const localNodeId = identityRows[0]?.node_uuid;
-	const watermarkRows = localNodeId
-		? ((await transaction`SELECT last_relay_id FROM replication_relay_watermarks WHERE node_id=${localNodeId} LIMIT 1`) as Array<{
-				last_relay_id: number;
-			}>)
-		: [];
-
-	const acceptedThrough = Number(watermarkRows[0]?.last_relay_id ?? 0);
-	const pending =
-		(await transaction`SELECT id,entity_type,entity_id,op,payload_json FROM session_relay_outbox WHERE id > ${acceptedThrough} ORDER BY id ASC`) as Array<{
-			id: number;
-			entity_type: MultiWriterEntityType;
-			entity_id: string;
-			op: "insert" | "update" | "delete";
-			payload_json: string | null;
-		}>;
-	for (const row of pending) {
-		const payload = row.payload_json ? (JSON.parse(row.payload_json) as object) : null;
-		await applyMultiWriterMutation(transaction, row.entity_type, row.entity_id, row.op, payload);
-	}
-}
-
-const SNAPSHOT_TABLES: Array<{ entityType: ReplicatedEntityType; table: string; entityId: (row: Record<string, unknown>) => string }> = [
-	{ entityType: "api_token", table: "api_tokens", entityId: (row) => row.id as string },
-	{ entityType: "site", table: "sites", entityId: (row) => row.id as string },
-	{ entityType: "site_origin", table: "site_origins", entityId: (row) => row.id as string },
-	{ entityType: "route_policy", table: "route_policies", entityId: (row) => row.id as string },
-	{ entityType: "route_ip_rule", table: "route_ip_rules", entityId: (row) => row.id as string },
-	{ entityType: "route_country_rule", table: "route_country_rules", entityId: (row) => row.id as string },
-	{ entityType: "route_asn_rule", table: "route_asn_rules", entityId: (row) => row.id as string },
-	{ entityType: "dns_provider", table: "dns_providers", entityId: (row) => row.id as string },
-	{ entityType: "admin_session", table: "admin_sessions", entityId: (row) => row.id as string },
-	{ entityType: "access_session", table: "access_sessions", entityId: (row) => row.id as string },
-	{ entityType: "certificate", table: "certificates", entityId: (row) => row.id as string },
-	{ entityType: "site_tls_settings", table: "site_tls_settings", entityId: (row) => row.site_id as string },
-	{ entityType: "acme_http_challenge", table: "acme_http_challenges", entityId: (row) => row.token as string },
-	{ entityType: "ip_rule", table: "ip_rules", entityId: (row) => row.id as string },
-	{ entityType: "country_rule", table: "country_rules", entityId: (row) => row.id as string },
-	{ entityType: "asn_rule", table: "asn_rules", entityId: (row) => row.id as string },
-	{ entityType: "site_access_settings", table: "site_access_settings", entityId: (row) => row.site_id as string },
-	{ entityType: "admin_sso_settings", table: "admin_sso_settings", entityId: (row) => row.id as string },
-	{ entityType: "site_sso_settings", table: "site_sso_settings", entityId: (row) => row.site_id as string },
-	{ entityType: "admin_user", table: "admin_users", entityId: (row) => row.id as string },
-	{ entityType: "access_user", table: "access_users", entityId: (row) => row.id as string },
-	{ entityType: "admin_recovery_code", table: "admin_recovery_codes", entityId: (row) => row.id as string },
-	{ entityType: "admin_webauthn_credential", table: "admin_webauthn_credentials", entityId: (row) => row.id as string },
-	{ entityType: "access_webauthn_credential", table: "access_webauthn_credentials", entityId: (row) => row.id as string },
-	{ entityType: "site_access_user", table: "site_access_users", entityId: (row) => `${row.site_id as string}:${row.user_id as string}` },
-	{ entityType: "relay_watermark", table: "replication_relay_watermarks", entityId: (row) => row.node_id as string },
-	{ entityType: "admin_site_permission", table: "admin_user_site_permissions", entityId: (row) => `${row.user_id as string}:${row.site_id as string}` },
-	{ entityType: "admin_stream_permission", table: "admin_user_stream_permissions", entityId: (row) => `${row.user_id as string}:${row.stream_id as string}` },
-	{ entityType: "stream", table: "streams", entityId: (row) => row.id as string },
-	{ entityType: "stream_ip_rule", table: "stream_ip_rules", entityId: (row) => row.id as string },
-	{ entityType: "stream_country_rule", table: "stream_country_rules", entityId: (row) => row.id as string },
-	{ entityType: "stream_asn_rule", table: "stream_asn_rules", entityId: (row) => row.id as string },
-	{ entityType: "firewall_sync_provider", table: "firewall_sync_providers", entityId: (row) => row.id as string },
-	{ entityType: "firewall_sync_whitelist_cidr", table: "firewall_sync_whitelist_cidrs", entityId: (row) => row.id as string },
-	{ entityType: "crowdsec_settings", table: "crowdsec_settings", entityId: (row) => row.id as string },
-	{ entityType: "pending_change", table: "pending_changes", entityId: (row) => row.id as string },
-	{ entityType: "acme_account", table: "acme_accounts", entityId: (row) => row.id as string },
-	{ entityType: "ha_cluster_member", table: "ha_cluster_members", entityId: (row) => row.node_id as string },
-];
 
 /**
  * What a site consists of, for moving it to another BurrowGate instance.
@@ -1177,51 +796,6 @@ function assertSiteMigrationRow(table: string, row: Record<string, unknown>): vo
 	}
 }
 
-async function withConsistentSnapshot<T>(fn: (transaction: TransactionSQL) => Promise<T>): Promise<T> {
-	if (isSqliteDatabase()) return await db.begin(fn);
-	if (isMySqlDatabase()) {
-		const connection = await db.reserve();
-		try {
-			await connection.unsafe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-			return await connection.begin(fn);
-		} finally {
-			connection.release();
-		}
-	}
-	return await db.begin("isolation level repeatable read read only", fn);
-}
-
-async function scanSnapshotRows(transaction: TransactionSQL, pageSize: number, onRow: (row: ReplicationSnapshotRow) => Promise<void>): Promise<void> {
-	const limit = Math.max(1, Math.trunc(pageSize));
-	for (const table of SNAPSHOT_TABLES) {
-		const orderBy =
-			table.entityType === "site_tls_settings" || table.entityType === "site_access_settings" || table.entityType === "site_sso_settings"
-				? "site_id"
-				: table.entityType === "acme_http_challenge"
-					? "token"
-					: table.entityType === "site_access_user"
-						? "site_id,user_id"
-						: table.entityType === "relay_watermark" || table.entityType === "ha_cluster_member"
-							? "node_id"
-							: table.entityType === "admin_site_permission"
-								? "user_id,site_id"
-								: table.entityType === "admin_stream_permission"
-									? "user_id,stream_id"
-									: "id";
-		let offset = 0;
-		for (;;) {
-			const tableRows = (await transaction.unsafe(`SELECT * FROM ${table.table} ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${offset}`)) as Array<
-				Record<string, unknown>
-			>;
-			for (const row of tableRows) {
-				await onRow({ entity_type: table.entityType, entity_id: table.entityId(row), payload_json: JSON.stringify(row) });
-			}
-			if (tableRows.length < limit) break;
-			offset += tableRows.length;
-		}
-	}
-}
-
 export interface ReplicationChangelogRow {
 	seq: number;
 	entity_type: ReplicatedEntityType;
@@ -1229,12 +803,6 @@ export interface ReplicationChangelogRow {
 	op: "insert" | "update" | "delete";
 	payload_json: string | null;
 	created_at: number;
-}
-
-export interface ReplicationSnapshotRow {
-	entity_type: ReplicatedEntityType;
-	entity_id: string;
-	payload_json: string;
 }
 
 export interface HaClusterConfigRow {
@@ -1277,16 +845,6 @@ export interface HaClusterConfigInsert {
 	clusterEpoch: number;
 }
 
-export interface HaPromotionIntentRecord {
-	id: number;
-	promotion_id: string;
-	target_node_id: string;
-	target_url: string;
-	target_admin_url: string;
-	new_epoch: number;
-	created_at: number;
-}
-
 export interface HaClusterMemberRecord {
 	node_id: string;
 	name: string;
@@ -1299,30 +857,9 @@ export interface HaClusterMemberRecord {
 	revoked_at?: number | null;
 }
 
-export interface HaAuthenticatedMember {
-	node_id: string;
+export interface HaMemberCredential {
+	credential_hash: string;
 	active: boolean;
-}
-
-export interface SessionRelayRow {
-	id: number;
-	entity_type: MultiWriterEntityType;
-	entity_id: string;
-	op: "insert" | "update" | "delete";
-	payload_json: string | null;
-	created_at: number;
-}
-
-export interface DeadLetteredRelayRecord {
-	id: string;
-	node_id: string;
-	relay_id: number;
-	entity_type: string;
-	entity_id: string;
-	op: string;
-	payload_json: string | null;
-	reason: string;
-	occurred_at: number;
 }
 
 export const repository = {
@@ -1334,14 +871,12 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertApiToken(record: ApiTokenRecord): Promise<void> {
-		assertPrimaryWritable("an API token");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO api_tokens (id,user_id,name,token_hash,token_prefix,scope,created_at,expires_at) VALUES (${record.id},${record.user_id},${record.name},${record.token_hash},${record.token_prefix},${record.scope},${record.created_at},${record.expires_at})`;
 			await appendChangelogEntry(transaction, "api_token", record.id, "insert", record);
 		});
 	},
 	async deleteApiToken(id: string, userId: string): Promise<boolean> {
-		assertPrimaryWritable("an API token");
 		return await db.begin(async (transaction) => {
 			const result = await transaction`DELETE FROM api_tokens WHERE id=${id} AND user_id=${userId}`;
 			if (deletedRowCount(result) === 0) return false;
@@ -1365,7 +900,6 @@ export const repository = {
 		return (await db`SELECT * FROM sites ORDER BY name ASC`) as SiteRecord[];
 	},
 	async insertSite(site: SiteRecord): Promise<void> {
-		assertPrimaryWritable("a site");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO sites (id,name,public_host,origin_type,origin_url,origin_signing_secret,ip_extraction_preset,enabled,session_ttl_seconds,challenge_policy_json,challenge_auto_ban_enabled,challenge_auto_ban_max_failures,challenge_auto_ban_seconds,default_access_mode,event_retention_days,default_ip_action,default_country_action,error_response_mode,error_html_template,error_json_fields_json,challenge_html_template,challenge_html_templates_json,challenge_text_overrides_json,challenge_csp_overrides_json,health_check_enabled,health_check_path,health_check_interval_seconds,health_check_timeout_ms,health_check_failure_threshold,health_check_recovery_threshold,health_check_failure_mode,health_alert_enabled,health_alert_provider,health_alert_webhook_url,health_alert_webhook_secret,load_balancing_algorithm,load_balancing_affinity,outbound_fetch_protocol,websocket_policy_json,http_policy_json,bot_policy_json,network_privacy_policy_json,crowdsec_policy_json,created_at,updated_at)
 			VALUES (${site.id},${site.name},${site.public_host},${site.origin_type ?? "proxy"},${site.origin_url},${site.origin_signing_secret},${site.ip_extraction_preset},${site.enabled},${site.session_ttl_seconds},${site.challenge_policy_json},${site.challenge_auto_ban_enabled},${site.challenge_auto_ban_max_failures},${site.challenge_auto_ban_seconds},${site.default_access_mode},${site.event_retention_days},${site.default_ip_action},${site.default_country_action},${site.error_response_mode},${site.error_html_template},${site.error_json_fields_json},${site.challenge_html_template},${site.challenge_html_templates_json ?? null},${site.challenge_text_overrides_json ?? null},${site.challenge_csp_overrides_json ?? null},${site.health_check_enabled},${site.health_check_path},${site.health_check_interval_seconds},${site.health_check_timeout_ms},${site.health_check_failure_threshold},${site.health_check_recovery_threshold},${site.health_check_failure_mode},${site.health_alert_enabled},${site.health_alert_provider},${site.health_alert_webhook_url},${site.health_alert_webhook_secret},${site.load_balancing_algorithm},${site.load_balancing_affinity},${site.outbound_fetch_protocol ?? "http1"},${site.websocket_policy_json ?? null},${site.http_policy_json ?? null},${site.bot_policy_json ?? null},${site.network_privacy_policy_json ?? null},${site.crowdsec_policy_json ?? null},${site.created_at},${site.updated_at})`;
@@ -1373,14 +907,12 @@ export const repository = {
 		});
 	},
 	async updateSite(site: SiteRecord): Promise<void> {
-		assertPrimaryWritable("a site");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE sites SET name=${site.name}, public_host=${site.public_host}, origin_type=${site.origin_type ?? "proxy"}, origin_url=${site.origin_url}, origin_signing_secret=${site.origin_signing_secret}, ip_extraction_preset=${site.ip_extraction_preset}, enabled=${site.enabled}, session_ttl_seconds=${site.session_ttl_seconds}, challenge_policy_json=${site.challenge_policy_json}, challenge_auto_ban_enabled=${site.challenge_auto_ban_enabled}, challenge_auto_ban_max_failures=${site.challenge_auto_ban_max_failures}, challenge_auto_ban_seconds=${site.challenge_auto_ban_seconds}, default_access_mode=${site.default_access_mode}, event_retention_days=${site.event_retention_days}, default_ip_action=${site.default_ip_action}, default_country_action=${site.default_country_action}, error_response_mode=${site.error_response_mode}, error_html_template=${site.error_html_template}, error_json_fields_json=${site.error_json_fields_json}, challenge_html_template=${site.challenge_html_template}, challenge_html_templates_json=${site.challenge_html_templates_json ?? null}, challenge_text_overrides_json=${site.challenge_text_overrides_json ?? null}, challenge_csp_overrides_json=${site.challenge_csp_overrides_json ?? null}, health_check_enabled=${site.health_check_enabled}, health_check_path=${site.health_check_path}, health_check_interval_seconds=${site.health_check_interval_seconds}, health_check_timeout_ms=${site.health_check_timeout_ms}, health_check_failure_threshold=${site.health_check_failure_threshold}, health_check_recovery_threshold=${site.health_check_recovery_threshold}, health_check_failure_mode=${site.health_check_failure_mode}, health_alert_enabled=${site.health_alert_enabled}, health_alert_provider=${site.health_alert_provider}, health_alert_webhook_url=${site.health_alert_webhook_url}, health_alert_webhook_secret=${site.health_alert_webhook_secret}, load_balancing_algorithm=${site.load_balancing_algorithm}, load_balancing_affinity=${site.load_balancing_affinity}, outbound_fetch_protocol=${site.outbound_fetch_protocol ?? "http1"}, websocket_policy_json=${site.websocket_policy_json ?? null}, http_policy_json=${site.http_policy_json ?? null}, bot_policy_json=${site.bot_policy_json ?? null}, network_privacy_policy_json=${site.network_privacy_policy_json ?? null}, crowdsec_policy_json=${site.crowdsec_policy_json ?? null}, updated_at=${site.updated_at} WHERE id=${site.id}`;
 			await appendChangelogEntry(transaction, "site", site.id, "update", site);
 		});
 	},
 	async deleteSiteCascade(siteId: string): Promise<void> {
-		assertPrimaryWritable("a site");
 		const flowRows = (await db`SELECT id FROM challenge_flows WHERE site_id=${siteId}`) as Array<{ id: string }>;
 		const flowIds = flowRows.map((row) => row.id);
 		const stepRows = flowIds.length ? ((await db`SELECT id FROM challenge_steps WHERE flow_id IN ${db(flowIds)}`) as Array<{ id: string }>) : [];
@@ -1474,21 +1006,18 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertOrigin(origin: SiteOriginRecord): Promise<void> {
-		assertPrimaryWritable("an origin");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO site_origins (id,site_id,name,origin_type,origin_url,static_index_file,static_spa_fallback,enabled,draining,priority,weight,health_check_path,is_primary,mtls_enabled,mtls_certificate_pem,mtls_encrypted_private_key,mtls_ca_pem,created_at,updated_at) VALUES (${origin.id},${origin.site_id},${origin.name},${origin.origin_type},${origin.origin_url},${origin.static_index_file},${origin.static_spa_fallback},${origin.enabled},${origin.draining},${origin.priority},${origin.weight},${origin.health_check_path},${origin.is_primary},${origin.mtls_enabled},${origin.mtls_certificate_pem},${origin.mtls_encrypted_private_key},${origin.mtls_ca_pem},${origin.created_at},${origin.updated_at})`;
 			await appendChangelogEntry(transaction, "site_origin", origin.id, "insert", origin);
 		});
 	},
 	async updateOrigin(origin: SiteOriginRecord): Promise<void> {
-		assertPrimaryWritable("an origin");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE site_origins SET name=${origin.name}, origin_type=${origin.origin_type}, origin_url=${origin.origin_url}, static_index_file=${origin.static_index_file}, static_spa_fallback=${origin.static_spa_fallback}, enabled=${origin.enabled}, draining=${origin.draining}, priority=${origin.priority}, weight=${origin.weight}, health_check_path=${origin.health_check_path}, mtls_enabled=${origin.mtls_enabled}, mtls_certificate_pem=${origin.mtls_certificate_pem}, mtls_encrypted_private_key=${origin.mtls_encrypted_private_key}, mtls_ca_pem=${origin.mtls_ca_pem}, updated_at=${origin.updated_at} WHERE id=${origin.id} AND site_id=${origin.site_id}`;
 			await appendChangelogEntry(transaction, "site_origin", origin.id, "update", origin);
 		});
 	},
 	async deleteOrigin(id: string, siteId: string): Promise<void> {
-		assertPrimaryWritable("an origin");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM site_origins WHERE id=${id} AND site_id=${siteId} AND is_primary=0`;
 			await appendChangelogEntry(transaction, "site_origin", id, "delete", null);
@@ -1552,7 +1081,6 @@ export const repository = {
 		await db`UPDATE notification_outbox SET status=${status}, attempts=${attempts}, next_attempt_at=${nextAttemptAt}, last_error=${error}, delivered_at=${deliveredAt} WHERE id=${id}`;
 	},
 	async insertPendingChange(change: PendingChangeRecord): Promise<void> {
-		assertPrimaryWritable("a scheduled change");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO pending_changes (id,entity_type,entity_id,changes_json,summary,apply_at,status,attempts,last_error,created_by,created_at,applied_at) VALUES (${change.id},${change.entity_type},${change.entity_id},${change.changes_json},${change.summary},${change.apply_at},${change.status},${change.attempts},${change.last_error},${change.created_by},${change.created_at},${change.applied_at})`;
 			await appendChangelogEntry(transaction, "pending_change", change.id, "insert", change);
@@ -1581,7 +1109,6 @@ export const repository = {
 			SELECT * FROM pending_changes WHERE entity_type=${entityType} AND entity_id IN ${db(entityIds)} AND status IN ('pending', 'failed')`) as PendingChangeRecord[];
 	},
 	async deleteFailedPendingChangesFor(entityType: PendingChangeEntityType, entityId: string): Promise<void> {
-		assertPrimaryWritable("a scheduled change");
 		const ids = (
 			(await db`SELECT id FROM pending_changes WHERE entity_type=${entityType} AND entity_id=${entityId} AND status='failed'`) as Array<{ id: string }>
 		).map((row) => row.id);
@@ -1602,7 +1129,6 @@ export const repository = {
 		lastError: string | null,
 		appliedAt: number | null,
 	): Promise<void> {
-		assertPrimaryWritable("a scheduled change");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE pending_changes SET status=${status}, attempts=${attempts}, apply_at=${applyAt}, last_error=${lastError}, applied_at=${appliedAt} WHERE id=${id}`;
 			const rows = (await transaction`SELECT * FROM pending_changes WHERE id=${id}`) as PendingChangeRecord[];
@@ -1610,7 +1136,6 @@ export const repository = {
 		});
 	},
 	async deletePendingChange(id: string): Promise<void> {
-		assertPrimaryWritable("a scheduled change");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM pending_changes WHERE id=${id}`;
 			await appendChangelogEntry(transaction, "pending_change", id, "delete", null);
@@ -1840,7 +1365,6 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertRoutePolicy(policy: RoutePolicyRecord): Promise<void> {
-		assertPrimaryWritable("a route policy");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO route_policies (id,site_id,name,path_pattern,methods_json,access_mode,challenge_policy_json,rate_limit_enabled,rate_limit_algorithm,rate_limit_window_ms,rate_limit_max,rate_limit_refill_rate,rate_limit_refill_interval_ms,rate_limit_precision_ms,rate_limit_key_mode,rate_limit_key_header,rate_limit_scope,websocket_policy_json,http_policy_json,bot_policy_json,network_privacy_policy_json,crowdsec_policy_json,default_ip_action,default_country_action,priority,enabled,created_at,updated_at)
 				VALUES (${policy.id},${policy.site_id},${policy.name},${policy.path_pattern},${policy.methods_json},${policy.access_mode},${policy.challenge_policy_json},${policy.rate_limit_enabled},${policy.rate_limit_algorithm},${policy.rate_limit_window_ms},${policy.rate_limit_max},${policy.rate_limit_refill_rate},${policy.rate_limit_refill_interval_ms},${policy.rate_limit_precision_ms},${policy.rate_limit_key_mode},${policy.rate_limit_key_header},${policy.rate_limit_scope},${policy.websocket_policy_json ?? null},${policy.http_policy_json ?? null},${policy.bot_policy_json ?? null},${policy.network_privacy_policy_json ?? null},${policy.crowdsec_policy_json ?? null},${policy.default_ip_action ?? "inherit"},${policy.default_country_action ?? "inherit"},${policy.priority},${policy.enabled},${policy.created_at},${policy.updated_at})`;
@@ -1848,14 +1372,12 @@ export const repository = {
 		});
 	},
 	async updateRoutePolicy(policy: RoutePolicyRecord): Promise<void> {
-		assertPrimaryWritable("a route policy");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE route_policies SET name=${policy.name}, path_pattern=${policy.path_pattern}, methods_json=${policy.methods_json}, access_mode=${policy.access_mode}, challenge_policy_json=${policy.challenge_policy_json}, rate_limit_enabled=${policy.rate_limit_enabled}, rate_limit_algorithm=${policy.rate_limit_algorithm}, rate_limit_window_ms=${policy.rate_limit_window_ms}, rate_limit_max=${policy.rate_limit_max}, rate_limit_refill_rate=${policy.rate_limit_refill_rate}, rate_limit_refill_interval_ms=${policy.rate_limit_refill_interval_ms}, rate_limit_precision_ms=${policy.rate_limit_precision_ms}, rate_limit_key_mode=${policy.rate_limit_key_mode}, rate_limit_key_header=${policy.rate_limit_key_header}, rate_limit_scope=${policy.rate_limit_scope}, websocket_policy_json=${policy.websocket_policy_json ?? null}, http_policy_json=${policy.http_policy_json ?? null}, bot_policy_json=${policy.bot_policy_json ?? null}, network_privacy_policy_json=${policy.network_privacy_policy_json ?? null}, crowdsec_policy_json=${policy.crowdsec_policy_json ?? null}, default_ip_action=${policy.default_ip_action ?? "inherit"}, default_country_action=${policy.default_country_action ?? "inherit"}, priority=${policy.priority}, enabled=${policy.enabled}, updated_at=${policy.updated_at} WHERE id=${policy.id} AND site_id=${policy.site_id}`;
 			await appendChangelogEntry(transaction, "route_policy", policy.id, "update", policy);
 		});
 	},
 	async deleteRoutePolicy(id: string, siteId: string): Promise<void> {
-		assertPrimaryWritable("a route policy");
 		const ruleIds = {
 			ip: ((await db`SELECT id FROM route_ip_rules WHERE route_policy_id=${id}`) as Array<{ id: string }>).map((r) => r.id),
 			country: ((await db`SELECT id FROM route_country_rules WHERE route_policy_id=${id}`) as Array<{ id: string }>).map((r) => r.id),
@@ -1947,6 +1469,7 @@ export const repository = {
 			created_at: now,
 			updated_at: now,
 		};
+		if (!clusterLeads()) return settings;
 		try {
 			await db`INSERT INTO site_access_settings (site_id,enabled,send_username_to_upstream,session_verification_token_hash,session_verification_token_created_at,created_at,updated_at) VALUES (${siteId},0,0,${null},${null},${now},${now})`;
 		} catch {
@@ -1955,7 +1478,6 @@ export const repository = {
 		return settings;
 	},
 	async updateAccessSettings(settings: SiteAccessSettingsRecord): Promise<void> {
-		assertPrimaryWritable("site access settings");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE site_access_settings SET enabled=${settings.enabled},send_username_to_upstream=${settings.send_username_to_upstream},session_verification_token_hash=${settings.session_verification_token_hash},session_verification_token_created_at=${settings.session_verification_token_created_at},updated_at=${settings.updated_at} WHERE site_id=${settings.site_id}`;
 			await appendChangelogEntry(transaction, "site_access_settings", settings.site_id, "update", settings);
@@ -2274,14 +1796,12 @@ export const repository = {
 		return (await db`SELECT * FROM route_ip_rules WHERE route_policy_id=${routePolicyId} ORDER BY created_at DESC`) as RouteIpRuleRecord[];
 	},
 	async insertRouteIpRule(rule: RouteIpRuleRecord): Promise<void> {
-		assertPrimaryWritable("a route IP rule");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO route_ip_rules (id,route_policy_id,network_cidr,action,reason,created_at,expires_at) VALUES (${rule.id},${rule.route_policy_id},${rule.network_cidr},${rule.action},${rule.reason},${rule.created_at},${rule.expires_at})`;
 			await appendChangelogEntry(transaction, "route_ip_rule", rule.id, "insert", rule);
 		});
 	},
 	async deleteRouteIpRuleForRoute(id: string, routePolicyId: string): Promise<void> {
-		assertPrimaryWritable("a route IP rule");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM route_ip_rules WHERE id=${id} AND route_policy_id=${routePolicyId}`;
 			await appendChangelogEntry(transaction, "route_ip_rule", id, "delete", null);
@@ -2296,14 +1816,12 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertRouteCountryRule(rule: RouteCountryRuleRecord): Promise<void> {
-		assertPrimaryWritable("a route country rule");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO route_country_rules (id,route_policy_id,country_code,action,reason,created_at,expires_at) VALUES (${rule.id},${rule.route_policy_id},${rule.country_code},${rule.action},${rule.reason},${rule.created_at},${rule.expires_at})`;
 			await appendChangelogEntry(transaction, "route_country_rule", rule.id, "insert", rule);
 		});
 	},
 	async deleteRouteCountryRuleForRoute(id: string, routePolicyId: string): Promise<void> {
-		assertPrimaryWritable("a route country rule");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM route_country_rules WHERE id=${id} AND route_policy_id=${routePolicyId}`;
 			await appendChangelogEntry(transaction, "route_country_rule", id, "delete", null);
@@ -2317,21 +1835,18 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertRouteAsnRule(rule: RouteAsnRuleRecord): Promise<void> {
-		assertPrimaryWritable("a route ASN rule");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO route_asn_rules (id,route_policy_id,asn,action,reason,created_at,expires_at) VALUES (${rule.id},${rule.route_policy_id},${rule.asn},${rule.action},${rule.reason},${rule.created_at},${rule.expires_at})`;
 			await appendChangelogEntry(transaction, "route_asn_rule", rule.id, "insert", rule);
 		});
 	},
 	async deleteRouteAsnRuleForRoute(id: string, routePolicyId: string): Promise<void> {
-		assertPrimaryWritable("a route ASN rule");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM route_asn_rules WHERE id=${id} AND route_policy_id=${routePolicyId}`;
 			await appendChangelogEntry(transaction, "route_asn_rule", id, "delete", null);
 		});
 	},
 	async updateSiteNetworkDefaults(siteId: string, defaultIpAction: string, defaultCountryAction: string, updatedAt: number): Promise<void> {
-		assertPrimaryWritable("a site");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE sites SET default_ip_action=${defaultIpAction}, default_country_action=${defaultCountryAction}, updated_at=${updatedAt} WHERE id=${siteId}`;
 			const rows = (await transaction`SELECT * FROM sites WHERE id=${siteId} LIMIT 1`) as SiteRecord[];
@@ -2372,14 +1887,12 @@ export const repository = {
 		});
 	},
 	async deleteStreamRuleForStream(id: string, streamId: string): Promise<void> {
-		assertPrimaryWritable("a stream network rule");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM stream_ip_rules WHERE id=${id} AND stream_id=${streamId}`;
 			await appendChangelogEntry(transaction, "stream_ip_rule", id, "delete", null);
 		});
 	},
 	async deleteStreamRulesForStream(ids: string[], streamId: string): Promise<number> {
-		assertPrimaryWritable("a stream network rule");
 		let deleted = 0;
 		await db.begin(async (transaction) => {
 			for (const id of ids) {
@@ -2399,14 +1912,12 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertStreamCountryRule(rule: StreamCountryRuleRecord): Promise<void> {
-		assertPrimaryWritable("a stream network rule");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO stream_country_rules (id,stream_id,country_code,action,reason,created_at,expires_at) VALUES (${rule.id},${rule.stream_id},${rule.country_code},${rule.action},${rule.reason},${rule.created_at},${rule.expires_at})`;
 			await appendChangelogEntry(transaction, "stream_country_rule", rule.id, "insert", rule);
 		});
 	},
 	async deleteStreamCountryRuleForStream(id: string, streamId: string): Promise<void> {
-		assertPrimaryWritable("a stream network rule");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM stream_country_rules WHERE id=${id} AND stream_id=${streamId}`;
 			await appendChangelogEntry(transaction, "stream_country_rule", id, "delete", null);
@@ -2420,14 +1931,12 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertStreamAsnRule(rule: StreamAsnRuleRecord): Promise<void> {
-		assertPrimaryWritable("a stream network rule");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO stream_asn_rules (id,stream_id,asn,action,reason,created_at,expires_at) VALUES (${rule.id},${rule.stream_id},${rule.asn},${rule.action},${rule.reason},${rule.created_at},${rule.expires_at})`;
 			await appendChangelogEntry(transaction, "stream_asn_rule", rule.id, "insert", rule);
 		});
 	},
 	async deleteStreamAsnRuleForStream(id: string, streamId: string): Promise<void> {
-		assertPrimaryWritable("a stream network rule");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM stream_asn_rules WHERE id=${id} AND stream_id=${streamId}`;
 			await appendChangelogEntry(transaction, "stream_asn_rule", id, "delete", null);
@@ -2441,7 +1950,6 @@ export const repository = {
 		networkPrivacyPolicyJson?: string | null,
 		crowdSecPolicyJson?: string | null,
 	): Promise<void> {
-		assertPrimaryWritable("a stream");
 		await db.begin(async (transaction) => {
 			if (networkPrivacyPolicyJson === undefined) {
 				await transaction`UPDATE streams SET default_ip_action=${defaultIpAction}, default_country_action=${defaultCountryAction}, updated_at=${updatedAt} WHERE id=${streamId}`;
@@ -2455,7 +1963,6 @@ export const repository = {
 		});
 	},
 	async updateStreamProtectionPolicy(streamId: string, protectionPolicyJson: string, updatedAt: number): Promise<void> {
-		assertPrimaryWritable("a stream");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE streams SET protection_policy_json=${protectionPolicyJson}, updated_at=${updatedAt} WHERE id=${streamId}`;
 			const rows = (await transaction`SELECT * FROM streams WHERE id=${streamId} LIMIT 1`) as StreamRecord[];
@@ -2463,7 +1970,6 @@ export const repository = {
 		});
 	},
 	async updateStreamBandwidthPolicy(streamId: string, bandwidthPolicyJson: string, updatedAt: number): Promise<void> {
-		assertPrimaryWritable("a stream");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE streams SET bandwidth_policy_json=${bandwidthPolicyJson}, updated_at=${updatedAt} WHERE id=${streamId}`;
 			const rows = (await transaction`SELECT * FROM streams WHERE id=${streamId} LIMIT 1`) as StreamRecord[];
@@ -2471,7 +1977,6 @@ export const repository = {
 		});
 	},
 	async updateStreamNotificationPolicy(streamId: string, notificationPolicyJson: string, updatedAt: number): Promise<void> {
-		assertPrimaryWritable("a stream");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE streams SET notification_policy_json=${notificationPolicyJson}, updated_at=${updatedAt} WHERE id=${streamId}`;
 			const rows = (await transaction`SELECT * FROM streams WHERE id=${streamId} LIMIT 1`) as StreamRecord[];
@@ -2479,6 +1984,7 @@ export const repository = {
 		});
 	},
 	async deleteExpiredStreamRulesBeforeForStreamBatch(streamId: string, cutoff: number, limit: number): Promise<number> {
+		if (!clusterLeads()) return 0;
 		const rows =
 			(await db`SELECT id FROM stream_ip_rules WHERE stream_id=${streamId} AND expires_at IS NOT NULL AND expires_at < ${cutoff} ORDER BY expires_at ASC LIMIT ${limit}`) as Array<{
 				id: string;
@@ -4162,6 +3668,7 @@ export const repository = {
 			created_at: now,
 			updated_at: now,
 		};
+		if (!clusterLeads()) return settings;
 		try {
 			await db`INSERT INTO site_tls_settings (site_id,mode,force_https,acme_email,acme_directory_url,acme_challenge_type,acme_dns_provider_id,created_at,updated_at) VALUES (${settings.site_id},${settings.mode},${settings.force_https},${settings.acme_email},${settings.acme_directory_url},${settings.acme_challenge_type},${settings.acme_dns_provider_id},${settings.created_at},${settings.updated_at})`;
 		} catch {
@@ -4170,7 +3677,6 @@ export const repository = {
 		return settings;
 	},
 	async saveTlsSettings(settings: SiteTlsSettingsRecord): Promise<void> {
-		assertPrimaryWritable("site TLS settings");
 		const existing = await this.tlsSettings(settings.site_id);
 		await db.begin(async (transaction) => {
 			if (existing) {
@@ -4191,7 +3697,6 @@ export const repository = {
 		>;
 	},
 	async saveCertificate(certificate: CertificateRecord): Promise<void> {
-		assertPrimaryWritable("a certificate");
 		const existing = await this.certificateBySite(certificate.site_id);
 		await db.begin(async (transaction) => {
 			if (existing) {
@@ -4203,7 +3708,6 @@ export const repository = {
 		});
 	},
 	async updateCertificateAttempt(siteId: string, attemptedAt: number, error: string | null): Promise<void> {
-		assertPrimaryWritable("a certificate");
 		await db.begin(async (transaction) => {
 			const existing = (await transaction`SELECT * FROM certificates WHERE site_id=${siteId} LIMIT 1`) as CertificateRecord[];
 			await transaction`UPDATE certificates SET last_attempt_at=${attemptedAt},last_error=${error},updated_at=${attemptedAt} WHERE site_id=${siteId}`;
@@ -4218,7 +3722,6 @@ export const repository = {
 		});
 	},
 	async deleteCertificate(siteId: string): Promise<void> {
-		assertPrimaryWritable("a certificate");
 		await db.begin(async (transaction) => {
 			const existing = (await transaction`SELECT id FROM certificates WHERE site_id=${siteId} LIMIT 1`) as Array<{ id: string }>;
 			await transaction`DELETE FROM certificates WHERE site_id=${siteId}`;
@@ -4250,7 +3753,6 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async saveAcmeChallenge(challenge: AcmeHttpChallengeRecord): Promise<void> {
-		assertPrimaryWritable("an ACME challenge");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM acme_http_challenges WHERE token=${challenge.token}`;
 			await transaction`INSERT INTO acme_http_challenges (token,site_id,hostname,key_authorization,created_at,expires_at) VALUES (${challenge.token},${challenge.site_id},${challenge.hostname},${challenge.key_authorization},${challenge.created_at},${challenge.expires_at})`;
@@ -4258,14 +3760,12 @@ export const repository = {
 		});
 	},
 	async deleteAcmeChallenge(token: string): Promise<void> {
-		assertPrimaryWritable("an ACME challenge");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM acme_http_challenges WHERE token=${token}`;
 			await appendChangelogEntry(transaction, "acme_http_challenge", token, "delete", null);
 		});
 	},
 	async deleteAcmeChallengesForSite(siteId: string): Promise<void> {
-		assertPrimaryWritable("an ACME challenge");
 		await db.begin(async (transaction) => {
 			const matches = (await transaction`SELECT token FROM acme_http_challenges WHERE site_id=${siteId}`) as Array<{ token: string }>;
 			await transaction`DELETE FROM acme_http_challenges WHERE site_id=${siteId}`;
@@ -4273,6 +3773,7 @@ export const repository = {
 		});
 	},
 	async deleteExpiredAcmeChallengesBatch(now: number, limit: number): Promise<number> {
+		if (!clusterLeads()) return 0;
 		const rows = (await db`SELECT token FROM acme_http_challenges WHERE expires_at <= ${now} ORDER BY expires_at ASC LIMIT ${limit}`) as Array<{
 			token: string;
 		}>;
@@ -4310,6 +3811,7 @@ export const repository = {
 		);
 	},
 	async deleteSessionsBeforeForSiteBatch(siteId: string, cutoff: number, limit: number): Promise<number> {
+		if (!clusterLeads()) return 0;
 		const rows =
 			(await db`SELECT id FROM access_sessions WHERE site_id=${siteId} AND (expires_at < ${cutoff} OR (revoked_at IS NOT NULL AND revoked_at < ${cutoff})) ORDER BY expires_at ASC LIMIT ${limit}`) as Array<{
 				id: string;
@@ -4346,6 +3848,7 @@ export const repository = {
 		return rows.length;
 	},
 	async deleteExpiredRulesBeforeForSiteBatch(siteId: string, cutoff: number, limit: number): Promise<number> {
+		if (!clusterLeads()) return 0;
 		const rows =
 			(await db`SELECT id FROM ip_rules WHERE site_id=${siteId} AND expires_at IS NOT NULL AND expires_at < ${cutoff} ORDER BY expires_at ASC LIMIT ${limit}`) as Array<{
 				id: string;
@@ -4427,6 +3930,7 @@ export const repository = {
 		return rows.length;
 	},
 	async deleteExpiredAdminSessionsBatch(now: number, limit: number): Promise<number> {
+		if (!clusterLeads()) return 0;
 		const rows = (await db`SELECT id FROM admin_sessions WHERE expires_at <= ${now} ORDER BY expires_at ASC LIMIT ${limit}`) as Array<{ id: string }>;
 		if (rows.length === 0) return 0;
 		await db`DELETE FROM admin_sessions WHERE id IN ${db(rows.map((row) => row.id))}`;
@@ -4440,7 +3944,6 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async saveStream(stream: StreamRecord): Promise<void> {
-		assertPrimaryWritable("a stream");
 		const existing = await this.streamById(stream.id);
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM stream_bindings WHERE stream_id=${stream.id}`;
@@ -4459,7 +3962,6 @@ export const repository = {
 		});
 	},
 	async deleteStream(id: string): Promise<void> {
-		assertPrimaryWritable("a stream");
 		const ipRuleIds = ((await db`SELECT id FROM stream_ip_rules WHERE stream_id=${id}`) as Array<{ id: string }>).map((r) => r.id);
 		const countryRuleIds = ((await db`SELECT id FROM stream_country_rules WHERE stream_id=${id}`) as Array<{ id: string }>).map((r) => r.id);
 		const asnRuleIds = ((await db`SELECT id FROM stream_asn_rules WHERE stream_id=${id}`) as Array<{ id: string }>).map((r) => r.id);
@@ -5255,6 +4757,7 @@ export const repository = {
 			created_at: now,
 			updated_at: now,
 		};
+		if (!clusterLeads()) return settings;
 		try {
 			await db`INSERT INTO admin_sso_settings (id,enabled,enforce_sso,issuer_url,client_id,client_secret_encrypted,scopes,button_label,created_at,updated_at) VALUES (${settings.id},${settings.enabled},${settings.enforce_sso},${settings.issuer_url},${settings.client_id},${settings.client_secret_encrypted},${settings.scopes},${settings.button_label},${settings.created_at},${settings.updated_at})`;
 		} catch {
@@ -5263,7 +4766,6 @@ export const repository = {
 		return settings;
 	},
 	async saveAdminSsoSettings(settings: AdminSsoSettingsRecord): Promise<void> {
-		assertPrimaryWritable("admin SSO settings");
 		const existing = await this.adminSsoSettings();
 		await db.begin(async (transaction) => {
 			if (existing) {
@@ -5293,6 +4795,7 @@ export const repository = {
 			created_at: now,
 			updated_at: now,
 		};
+		if (!clusterLeads()) return settings;
 		try {
 			await db`INSERT INTO site_sso_settings (site_id,enabled,enforce_sso,issuer_url,client_id,client_secret_encrypted,scopes,button_label,created_at,updated_at) VALUES (${settings.site_id},${settings.enabled},${settings.enforce_sso},${settings.issuer_url},${settings.client_id},${settings.client_secret_encrypted},${settings.scopes},${settings.button_label},${settings.created_at},${settings.updated_at})`;
 		} catch {
@@ -5301,7 +4804,6 @@ export const repository = {
 		return settings;
 	},
 	async saveSiteSsoSettings(settings: SiteSsoSettingsRecord): Promise<void> {
-		assertPrimaryWritable("site SSO settings");
 		const existing = await this.siteSsoSettings(settings.site_id);
 		await db.begin(async (transaction) => {
 			if (existing) {
@@ -5320,14 +4822,12 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertDnsProvider(record: DnsProviderRecord): Promise<void> {
-		assertPrimaryWritable("a DNS provider");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO dns_providers (id,name,type,config_json,created_at,updated_at) VALUES (${record.id},${record.name},${record.type},${record.config_json},${record.created_at},${record.updated_at})`;
 			await appendChangelogEntry(transaction, "dns_provider", record.id, "insert", record);
 		});
 	},
 	async updateDnsProviderConfig(id: string, name: string, configJson: string, updatedAt: number): Promise<void> {
-		assertPrimaryWritable("a DNS provider");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE dns_providers SET name=${name}, config_json=${configJson}, updated_at=${updatedAt} WHERE id=${id}`;
 			const rows = (await transaction`SELECT * FROM dns_providers WHERE id=${id}`) as Array<Record<string, unknown>>;
@@ -5335,7 +4835,6 @@ export const repository = {
 		});
 	},
 	async deleteDnsProvider(id: string): Promise<void> {
-		assertPrimaryWritable("a DNS provider");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM dns_providers WHERE id=${id}`;
 			await appendChangelogEntry(transaction, "dns_provider", id, "delete", null);
@@ -5380,6 +4879,7 @@ export const repository = {
 			created_at: now,
 			updated_at: now,
 		};
+		if (!clusterLeads()) return settings;
 		try {
 			await db`INSERT INTO crowdsec_settings (id,enabled,lapi_url,api_key_encrypted,verify_tls,poll_interval_seconds,full_sync_interval_seconds,request_timeout_ms,scopes,unknown_remediation,alert_after_minutes,last_polled_at,last_success_at,last_poll_status,last_poll_error,last_decision_count,appsec_url,appsec_timeout_ms,appsec_fail_open,appsec_max_body_bytes,created_at,updated_at) VALUES (${settings.id},${settings.enabled},${settings.lapi_url},${settings.api_key_encrypted},${settings.verify_tls},${settings.poll_interval_seconds},${settings.full_sync_interval_seconds},${settings.request_timeout_ms},${settings.scopes},${settings.unknown_remediation},${settings.alert_after_minutes},${settings.last_polled_at},${settings.last_success_at},${settings.last_poll_status},${settings.last_poll_error},${settings.last_decision_count},${settings.appsec_url},${settings.appsec_timeout_ms},${settings.appsec_fail_open},${settings.appsec_max_body_bytes},${settings.created_at},${settings.updated_at})`;
 		} catch {
@@ -5388,7 +4888,6 @@ export const repository = {
 		return settings;
 	},
 	async saveCrowdSecSettings(settings: CrowdSecSettingsRecord): Promise<void> {
-		assertPrimaryWritable("CrowdSec settings");
 		const existing = await this.crowdSecSettings();
 		await db.begin(async (transaction) => {
 			if (existing) {
@@ -5416,7 +4915,6 @@ export const repository = {
 		return rows[0] ?? null;
 	},
 	async insertFirewallSyncProvider(record: FirewallSyncProviderRecord): Promise<void> {
-		assertPrimaryWritable("a firewall sync provider");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO firewall_sync_providers (id,name,type,enabled,max_entries,config_json,acknowledged_no_whitelist,last_checked_at,last_synced_at,last_sync_status,last_sync_error,last_applied_count,last_applied_hash,created_at,updated_at) VALUES (${record.id},${record.name},${record.type},${record.enabled},${record.max_entries},${record.config_json},${record.acknowledged_no_whitelist},${record.last_checked_at},${record.last_synced_at},${record.last_sync_status},${record.last_sync_error},${record.last_applied_count},${record.last_applied_hash},${record.created_at},${record.updated_at})`;
 			await appendChangelogEntry(transaction, "firewall_sync_provider", record.id, "insert", record);
@@ -5431,7 +4929,6 @@ export const repository = {
 		acknowledgedNoWhitelist: number,
 		updatedAt: number,
 	): Promise<void> {
-		assertPrimaryWritable("a firewall sync provider");
 		await db.begin(async (transaction) => {
 			await transaction`UPDATE firewall_sync_providers SET name=${name}, enabled=${enabled}, max_entries=${maxEntries}, config_json=${configJson}, acknowledged_no_whitelist=${acknowledgedNoWhitelist}, updated_at=${updatedAt} WHERE id=${id}`;
 			const rows = (await transaction`SELECT * FROM firewall_sync_providers WHERE id=${id}`) as Array<Record<string, unknown>>;
@@ -5450,7 +4947,6 @@ export const repository = {
 		await db`UPDATE firewall_sync_providers SET last_checked_at=${checkedAt}, last_synced_at=${syncedAt}, last_sync_status=${status}, last_sync_error=${error}, last_applied_count=${appliedCount}, last_applied_hash=${appliedHash} WHERE id=${id}`;
 	},
 	async deleteFirewallSyncProvider(id: string): Promise<void> {
-		assertPrimaryWritable("a firewall sync provider");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM firewall_sync_providers WHERE id=${id}`;
 			await appendChangelogEntry(transaction, "firewall_sync_provider", id, "delete", null);
@@ -5467,89 +4963,16 @@ export const repository = {
 		return (await db`SELECT * FROM firewall_sync_whitelist_cidrs ORDER BY created_at ASC`) as FirewallSyncWhitelistCidrRecord[];
 	},
 	async insertFirewallSyncWhitelistCidr(record: FirewallSyncWhitelistCidrRecord): Promise<void> {
-		assertPrimaryWritable("a firewall sync whitelist entry");
 		await db.begin(async (transaction) => {
 			await transaction`INSERT INTO firewall_sync_whitelist_cidrs (id,network_cidr,note,created_at) VALUES (${record.id},${record.network_cidr},${record.note},${record.created_at})`;
 			await appendChangelogEntry(transaction, "firewall_sync_whitelist_cidr", record.id, "insert", record);
 		});
 	},
 	async deleteFirewallSyncWhitelistCidr(id: string): Promise<void> {
-		assertPrimaryWritable("a firewall sync whitelist entry");
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM firewall_sync_whitelist_cidrs WHERE id=${id}`;
 			await appendChangelogEntry(transaction, "firewall_sync_whitelist_cidr", id, "delete", null);
 		});
-	},
-
-	async applyReplicatedChange(row: ReplicationChangelogRow, localNodeId?: string): Promise<void> {
-		const payload = row.payload_json ? (JSON.parse(row.payload_json) as Record<string, unknown>) : null;
-		await db.begin(async (transaction) => {
-			await applyChangelogRow(transaction, row.entity_type, row.entity_id, payload, localNodeId);
-		});
-	},
-	async changelogSince(seq: number, limit: number): Promise<ReplicationChangelogRow[]> {
-		return (await db`SELECT * FROM replication_changelog WHERE seq > ${seq} ORDER BY seq ASC LIMIT ${limit}`) as ReplicationChangelogRow[];
-	},
-	async latestChangelogSeq(): Promise<number> {
-		const rows = (await db`SELECT high_watermark FROM replication_changelog_state WHERE id=1`) as Array<{ high_watermark: number }>;
-		return Number(rows[0]?.high_watermark ?? 0);
-	},
-
-	async bumpChangelogSequenceTo(minNextSeq: number): Promise<void> {
-		if (minNextSeq <= 0) return;
-		if (isSqliteDatabase()) {
-			const rows = (await db`SELECT seq FROM sqlite_sequence WHERE name='replication_changelog'`) as Array<{ seq: number }>;
-			if (rows.length > 0) {
-				if (rows[0]!.seq < minNextSeq) await db`UPDATE sqlite_sequence SET seq=${minNextSeq} WHERE name='replication_changelog'`;
-			} else {
-				await db`INSERT INTO sqlite_sequence (name, seq) VALUES ('replication_changelog', ${minNextSeq})`;
-			}
-		} else if (isMySqlDatabase()) {
-			await db.unsafe(`ALTER TABLE replication_changelog AUTO_INCREMENT = ${Math.trunc(minNextSeq) + 1}`);
-		} else {
-			await db`SELECT setval(pg_get_serial_sequence('replication_changelog','seq'), (SELECT GREATEST(${minNextSeq}, COALESCE(MAX(seq),0)) FROM replication_changelog), true)`;
-		}
-		const current = await this.latestChangelogSeq();
-		if (current < minNextSeq) await db`UPDATE replication_changelog_state SET high_watermark=${minNextSeq} WHERE id=1`;
-	},
-	async deleteReplicationChangelogBeforeBatch(cutoff: number, limit: number): Promise<number> {
-		if (isMySqlDatabase()) {
-			return deletedRowCount(await db`DELETE FROM replication_changelog WHERE created_at < ${cutoff} ORDER BY seq ASC LIMIT ${limit}`);
-		}
-		if (isSqliteDatabase()) {
-			return deletedRowCount(
-				await db`DELETE FROM replication_changelog WHERE rowid IN (SELECT rowid FROM replication_changelog WHERE created_at < ${cutoff} ORDER BY seq ASC LIMIT ${limit})`,
-			);
-		}
-		return deletedRowCount(
-			await db`DELETE FROM replication_changelog WHERE ctid IN (SELECT ctid FROM replication_changelog WHERE created_at < ${cutoff} ORDER BY seq ASC LIMIT ${limit})`,
-		);
-	},
-
-	async deleteDeadLetteredRelaysBeforeBatch(cutoff: number, limit: number): Promise<number> {
-		if (isMySqlDatabase()) {
-			return deletedRowCount(await db`DELETE FROM dead_lettered_relays WHERE occurred_at < ${cutoff} LIMIT ${limit}`);
-		}
-		if (isSqliteDatabase()) {
-			return deletedRowCount(
-				await db`DELETE FROM dead_lettered_relays WHERE rowid IN (SELECT rowid FROM dead_lettered_relays WHERE occurred_at < ${cutoff} ORDER BY occurred_at ASC LIMIT ${limit})`,
-			);
-		}
-		return deletedRowCount(
-			await db`DELETE FROM dead_lettered_relays WHERE ctid IN (SELECT ctid FROM dead_lettered_relays WHERE occurred_at < ${cutoff} ORDER BY occurred_at ASC LIMIT ${limit})`,
-		);
-	},
-	async replicationCursor(): Promise<number> {
-		const rows = (await db`SELECT last_applied_seq FROM replication_cursor WHERE id=1`) as Array<{ last_applied_seq: number }>;
-		return rows[0]?.last_applied_seq ?? 0;
-	},
-	async updateReplicationCursor(seq: number): Promise<void> {
-		const rows = (await db`SELECT id FROM replication_cursor WHERE id=1`) as Array<{ id: number }>;
-		if (rows.length > 0) {
-			await db`UPDATE replication_cursor SET last_applied_seq=${seq} WHERE id=1`;
-		} else {
-			await db`INSERT INTO replication_cursor (id,last_applied_seq) VALUES (1,${seq})`;
-		}
 	},
 
 	async haClusterConfigRow(): Promise<HaClusterConfigRow | null> {
@@ -5577,151 +5000,16 @@ export const repository = {
 		});
 	},
 
-	async adoptHaDiscoveredPrimary(patch: {
-		primaryUrl: string;
-		primaryAdminUrl: string;
-		clusterEpoch: number;
-	}): Promise<{ adopted: boolean; forcedFreshBootstrap: boolean }> {
-		if (!Number.isSafeInteger(patch.clusterEpoch) || patch.clusterEpoch < 0) throw new Error("Invalid discovered HA epoch");
-		return await db.begin(async (transaction) => {
-			const current = (await transaction`SELECT role FROM ha_cluster_config WHERE id=1`) as Array<{ role: string | null }>;
-			const wasPrimary = current[0]?.role === "primary";
-			const result =
-				await transaction`UPDATE ha_cluster_config SET role='replica',primary_url=${patch.primaryUrl},primary_admin_url=${patch.primaryAdminUrl},cluster_epoch=${patch.clusterEpoch},authority_fenced=0,authority_fence_epoch=NULL,authority_fence_node_id=NULL,authority_fenced_at=NULL,quorum_fenced=0,quorum_fenced_at=NULL,updated_at=${Date.now()} WHERE id=1 AND cluster_epoch <= ${patch.clusterEpoch}`;
-			if (deletedRowCount(result) === 0) return { adopted: false, forcedFreshBootstrap: false };
-			await transaction`DELETE FROM ha_promotion_intent WHERE id=1`;
-			if (wasPrimary) {
-				await transaction`UPDATE replication_cursor SET bootstrapped=0 WHERE id=1`;
-
-				await transaction`DELETE FROM session_relay_outbox`;
-				await transaction`DELETE FROM replication_changelog`;
-				await transaction`UPDATE replication_changelog_state SET high_watermark=0 WHERE id=1`;
-			}
-			return { adopted: true, forcedFreshBootstrap: wasPrimary };
-		});
-	},
-	async fenceHaPrimaryAuthority(observedEpoch: number, sourceNodeId: string, observedAt: number): Promise<void> {
-		if (!Number.isSafeInteger(observedEpoch) || observedEpoch < 0) throw new Error("Invalid observed HA epoch");
-		if (!sourceNodeId || sourceNodeId.length > 64) throw new Error("Invalid HA authority-fence source node id");
-		await db`UPDATE ha_cluster_config SET authority_fenced=1,authority_fence_epoch=${observedEpoch},authority_fence_node_id=${sourceNodeId},authority_fenced_at=${observedAt},cluster_epoch=CASE WHEN cluster_epoch < ${observedEpoch} THEN ${observedEpoch} ELSE cluster_epoch END,updated_at=${Date.now()} WHERE id=1 AND (authority_fence_epoch IS NULL OR authority_fence_epoch < ${observedEpoch})`;
-	},
-
-	async fenceHaPrimaryForElectionTerm(term: number, fencedAt: number): Promise<number | null> {
-		if (!Number.isSafeInteger(term) || term < 0) throw new Error("Invalid HA election term");
-		return await db.begin(async (transaction) => {
-			await transaction`UPDATE ha_cluster_config SET quorum_fenced_at=CASE WHEN quorum_fenced=1 AND cluster_epoch >= ${term} THEN quorum_fenced_at ELSE ${fencedAt} END,cluster_epoch=CASE WHEN cluster_epoch < ${term} THEN ${term} ELSE cluster_epoch END,quorum_fenced=1,updated_at=${Date.now()} WHERE id=1 AND role='primary'`;
-			const rows = (await transaction`SELECT cluster_epoch FROM ha_cluster_config WHERE id=1 AND role='primary'`) as Array<{ cluster_epoch: number }>;
-			return rows[0] ? toNumber(rows[0].cluster_epoch) : null;
-		});
-	},
-
-	async adoptHaReplicaElectionTerm(term: number): Promise<number | null> {
-		if (!Number.isSafeInteger(term) || term < 0) throw new Error("Invalid HA election term");
-		return await db.begin(async (transaction) => {
-			await transaction`UPDATE ha_cluster_config SET cluster_epoch=CASE WHEN cluster_epoch < ${term} THEN ${term} ELSE cluster_epoch END,updated_at=${Date.now()} WHERE id=1 AND role='replica'`;
-			const rows = (await transaction`SELECT cluster_epoch FROM ha_cluster_config WHERE id=1 AND role='replica'`) as Array<{ cluster_epoch: number }>;
-			return rows[0] ? toNumber(rows[0].cluster_epoch) : null;
-		});
-	},
-
-	async tryPersistVoteGrant(term: number, candidateNodeId: string): Promise<boolean> {
-		if (!Number.isSafeInteger(term) || term < 0) throw new Error("Invalid election term");
-		if (!candidateNodeId || candidateNodeId.length > 64) throw new Error("Invalid election candidate node id");
-		const result =
-			await db`UPDATE ha_cluster_config SET cluster_epoch=CASE WHEN cluster_epoch < ${term} THEN ${term} ELSE cluster_epoch END,voted_for_term=${term},voted_for_node_id=${candidateNodeId},updated_at=${Date.now()} WHERE id=1 AND role='replica' AND cluster_epoch <= ${term} AND (voted_for_term IS NULL OR voted_for_term < ${term} OR (voted_for_term=${term} AND voted_for_node_id=${candidateNodeId}))`;
-		return deletedRowCount(result) > 0;
-	},
-
-	async activateHaElectionWinner(
-		term: number,
-		candidateNodeId: string,
-		expectedPrimaryUrl: string | null,
-		expectedPrimaryAdminUrl: string | null,
-	): Promise<boolean> {
-		if (!Number.isSafeInteger(term) || term < 0) throw new Error("Invalid HA election winner term");
-		if (!candidateNodeId || candidateNodeId.length > 64) throw new Error("Invalid HA election winner node id");
-		return await db.begin(async (transaction) => {
-			const result =
-				await transaction`UPDATE ha_cluster_config SET role='primary',primary_url=NULL,primary_admin_url=NULL,cluster_epoch=${term},authority_fenced=0,authority_fence_epoch=NULL,authority_fence_node_id=NULL,authority_fenced_at=NULL,quorum_fenced=0,quorum_fenced_at=NULL,updated_at=${Date.now()} WHERE id=1 AND role='replica' AND cluster_epoch=${term} AND voted_for_term=${term} AND voted_for_node_id=${candidateNodeId} AND COALESCE(primary_url,'')=${expectedPrimaryUrl ?? ""} AND COALESCE(primary_admin_url,'')=${expectedPrimaryAdminUrl ?? ""}`;
-			if (deletedRowCount(result) === 0) return false;
-			await transaction`DELETE FROM ha_promotion_intent WHERE id=1`;
-			return true;
-		});
-	},
-
-	async setQuorumFence(at: number): Promise<void> {
-		await db`UPDATE ha_cluster_config SET quorum_fenced=1,quorum_fenced_at=${at},updated_at=${Date.now()} WHERE id=1`;
-	},
-	async clearQuorumFence(): Promise<void> {
-		await db`UPDATE ha_cluster_config SET quorum_fenced=0,quorum_fenced_at=NULL,updated_at=${Date.now()} WHERE id=1`;
-	},
 	async haClusterMembers(): Promise<HaClusterMemberRecord[]> {
 		return (await db`SELECT * FROM ha_cluster_members WHERE revoked_at IS NULL AND activated_at IS NOT NULL ORDER BY first_seen_at ASC,node_id ASC`) as HaClusterMemberRecord[];
 	},
-	async haMemberByCredentialHash(credentialHash: string): Promise<HaAuthenticatedMember | null> {
-		if (!credentialHash || credentialHash.length !== 64) return null;
-		const rows =
-			(await db`SELECT node_id,activated_at FROM ha_cluster_members WHERE credential_hash=${credentialHash} AND revoked_at IS NULL LIMIT 1`) as Array<{
-				node_id: string;
-				activated_at: number | null;
-			}>;
-		return rows[0] ? { node_id: rows[0].node_id, active: rows[0].activated_at != null } : null;
-	},
-	async haRevokedClusterNodeIds(): Promise<string[]> {
-		const rows = (await db`SELECT node_id FROM ha_cluster_members WHERE revoked_at IS NOT NULL ORDER BY node_id ASC`) as Array<{ node_id: string }>;
-		return rows.map((row) => row.node_id);
-	},
-	async upsertHaClusterMember(member: HaClusterMemberRecord): Promise<void> {
-		await db.begin(async (transaction) => {
-			const current =
-				(await transaction`SELECT first_seen_at,credential_hash,activated_at,revoked_at FROM ha_cluster_members WHERE node_id=${member.node_id} LIMIT 1`) as Array<{
-					first_seen_at: number;
-					credential_hash: string | null;
-					activated_at: number | null;
-					revoked_at: number | null;
-				}>;
-			if (current[0]?.revoked_at != null) throw new Error("This HA node has been revoked and must use a fresh join code before reconnecting");
-			const row: HaClusterMemberRecord = {
-				...member,
-				first_seen_at: current[0]?.first_seen_at ?? member.first_seen_at,
-				credential_hash: member.credential_hash ?? current[0]?.credential_hash ?? null,
-				activated_at: member.activated_at ?? current[0]?.activated_at ?? Date.now(),
-				revoked_at: null,
-			};
-			if (!row.credential_hash) throw new Error("This HA member has no enrolled node credential");
-			if (current.length > 0) {
-				await transaction`UPDATE ha_cluster_members SET name=${row.name},version=${row.version},admin_url=${row.admin_url},last_seen_at=${row.last_seen_at},credential_hash=${row.credential_hash},activated_at=${row.activated_at} WHERE node_id=${row.node_id} AND revoked_at IS NULL`;
-			} else {
-				await transaction`INSERT INTO ha_cluster_members (node_id,name,version,admin_url,first_seen_at,last_seen_at,credential_hash,activated_at,revoked_at) VALUES (${row.node_id},${row.name},${row.version},${row.admin_url},${row.first_seen_at},${row.last_seen_at},${row.credential_hash},${row.activated_at},NULL)`;
-			}
-			await appendChangelogEntry(transaction, "ha_cluster_member", row.node_id, current.length > 0 ? "update" : "insert", row);
-		});
-	},
-
-	async deleteHaClusterMember(nodeId: string, preForgetMemberCount: number): Promise<boolean> {
-		if (!Number.isSafeInteger(preForgetMemberCount) || preForgetMemberCount < 0) throw new Error("Invalid member count");
-		return await db.begin(async (transaction) => {
-			const current = (await transaction`SELECT * FROM ha_cluster_members WHERE node_id=${nodeId} AND revoked_at IS NULL LIMIT 1`) as HaClusterMemberRecord[];
-			if (current.length === 0) return false;
-			const row = { ...current[0]!, credential_hash: null, revoked_at: Date.now() };
-			const result =
-				await transaction`UPDATE ha_cluster_members SET credential_hash=NULL,revoked_at=${row.revoked_at} WHERE node_id=${nodeId} AND revoked_at IS NULL`;
-			if (deletedRowCount(result) === 0) return false;
-			await appendChangelogEntry(transaction, "ha_cluster_member", nodeId, "update", row);
-			await applyRecentMaxMemberCount(transaction, preForgetMemberCount);
-			return true;
-		});
-	},
-
-	async revertHaClusterMemberActivation(nodeId: string): Promise<void> {
-		await db.begin(async (transaction) => {
-			const current =
-				(await transaction`SELECT * FROM ha_cluster_members WHERE node_id=${nodeId} AND revoked_at IS NULL AND activated_at IS NOT NULL LIMIT 1`) as HaClusterMemberRecord[];
-			if (current.length === 0) return;
-			const row = { ...current[0]!, activated_at: null };
-			await transaction`UPDATE ha_cluster_members SET activated_at=NULL WHERE node_id=${nodeId} AND revoked_at IS NULL`;
-			await appendChangelogEntry(transaction, "ha_cluster_member", nodeId, "update", row);
-		});
+	async haMemberCredential(nodeId: string): Promise<HaMemberCredential | null> {
+		if (!nodeId) return null;
+		const rows = (await db`SELECT credential_hash,activated_at FROM ha_cluster_members WHERE node_id=${nodeId} AND revoked_at IS NULL LIMIT 1`) as Array<{
+			credential_hash: string | null;
+			activated_at: number | null;
+		}>;
+		return rows[0]?.credential_hash ? { credential_hash: rows[0].credential_hash, active: rows[0].activated_at != null } : null;
 	},
 
 	async updateHaClusterConfigAndResetMembership(patch: HaClusterConfigInsert): Promise<void> {
@@ -5732,231 +5020,13 @@ export const repository = {
 			await transaction`DELETE FROM ha_cluster_members`;
 		});
 	},
-	async haPromotionIntent(): Promise<HaPromotionIntentRecord | null> {
-		const rows = (await db`SELECT * FROM ha_promotion_intent WHERE id=1`) as HaPromotionIntentRecord[];
-		return rows[0] ?? null;
-	},
-	async saveHaPromotionIntent(intent: Omit<HaPromotionIntentRecord, "id">): Promise<void> {
-		await db.begin(async (transaction) => {
-			await transaction`DELETE FROM ha_promotion_intent WHERE id=1`;
-			await transaction`INSERT INTO ha_promotion_intent (id,promotion_id,target_node_id,target_url,target_admin_url,new_epoch,created_at) VALUES (1,${intent.promotion_id},${intent.target_node_id},${intent.target_url},${intent.target_admin_url},${intent.new_epoch},${intent.created_at})`;
-		});
-	},
-	async clearHaPromotionIntent(promotionId: string): Promise<boolean> {
-		const result = await db`DELETE FROM ha_promotion_intent WHERE id=1 AND promotion_id=${promotionId}`;
-		return deletedRowCount(result) > 0;
-	},
 
-	async completeHaPromotionIntent(promotionId: string, patch: { primaryUrl: string; primaryAdminUrl: string; clusterEpoch: number }): Promise<boolean> {
-		return await db.begin(async (transaction) => {
-			const intents = (await transaction`SELECT promotion_id FROM ha_promotion_intent WHERE id=1`) as Array<{ promotion_id: string }>;
-			if (intents[0]?.promotion_id !== promotionId) return false;
-			const currentRows = (await transaction`SELECT id FROM ha_cluster_config WHERE id=1`) as Array<{ id: number }>;
-			if (currentRows.length === 0) throw new Error("ha_cluster_config has not been seeded yet");
-			const result =
-				await transaction`UPDATE ha_cluster_config SET role='replica',primary_url=${patch.primaryUrl},primary_admin_url=${patch.primaryAdminUrl},cluster_epoch=${patch.clusterEpoch},updated_at=${Date.now()} WHERE id=1 AND authority_fenced=0`;
-			if (deletedRowCount(result) === 0) return false;
-			await transaction`DELETE FROM ha_promotion_intent WHERE id=1 AND promotion_id=${promotionId}`;
-			return true;
-		});
-	},
-
-	async createHaEnrollmentCode(codeHash: string, expiresAt: number): Promise<void> {
-		const now = Date.now();
-		await db`DELETE FROM ha_enrollment_codes WHERE expires_at < ${now}`;
-		await db`INSERT INTO ha_enrollment_codes (code_hash,created_at,expires_at,used_at) VALUES (${codeHash},${now},${expiresAt},NULL)`;
-	},
-
-	async redeemHaEnrollmentCode(codeHash: string, now: number, member: HaClusterMemberRecord, credentialHash: string): Promise<boolean> {
-		if (!member.node_id || member.node_id.length > 64 || !credentialHash || credentialHash.length !== 64) return false;
-		return await db.begin(async (transaction) => {
-			const result = await transaction`UPDATE ha_enrollment_codes SET used_at=${now} WHERE code_hash=${codeHash} AND used_at IS NULL AND expires_at > ${now}`;
-			if (deletedRowCount(result) === 0) return false;
-			const existing = (await transaction`SELECT * FROM ha_cluster_members WHERE node_id=${member.node_id} LIMIT 1`) as HaClusterMemberRecord[];
-			const row: HaClusterMemberRecord = {
-				...member,
-				first_seen_at: existing[0]?.first_seen_at ?? member.first_seen_at,
-				credential_hash: credentialHash,
-				activated_at: null,
-				revoked_at: null,
-			};
-			if (existing[0]) {
-				await transaction`UPDATE ha_cluster_members SET name=${row.name},version=${row.version},admin_url=${row.admin_url},last_seen_at=${row.last_seen_at},credential_hash=${credentialHash},activated_at=NULL,revoked_at=NULL WHERE node_id=${row.node_id}`;
-			} else {
-				await transaction`INSERT INTO ha_cluster_members (node_id,name,version,admin_url,first_seen_at,last_seen_at,credential_hash,activated_at,revoked_at) VALUES (${row.node_id},${row.name},${row.version},${row.admin_url},${row.first_seen_at},${row.last_seen_at},${credentialHash},NULL,NULL)`;
-			}
-			await appendChangelogEntry(transaction, "ha_cluster_member", row.node_id, existing[0] ? "update" : "insert", row);
-			return true;
-		});
-	},
-
-	async needsBootstrap(): Promise<boolean> {
-		const rows = (await db`SELECT bootstrapped FROM replication_cursor WHERE id=1`) as Array<{ bootstrapped: number }>;
-		return (rows[0]?.bootstrapped ?? 0) === 0;
-	},
-
-	async forceRebootstrap(): Promise<void> {
-		await db`UPDATE replication_cursor SET bootstrapped=0 WHERE id=1`;
-	},
-
-	async updateHaClusterConfigAndResetReplicationState(patch: HaClusterConfigInsert): Promise<void> {
-		await db.begin(async (transaction) => {
-			const currentRows = (await transaction`SELECT id FROM ha_cluster_config WHERE id=1`) as Array<{ id: number }>;
-			if (currentRows.length === 0) throw new Error("ha_cluster_config has not been seeded yet");
-			await transaction`UPDATE ha_cluster_config SET enabled=${patch.enabled ? 1 : 0}, role=${patch.role}, node_name=${patch.nodeName}, primary_url=${patch.primaryUrl}, primary_admin_url=${patch.primaryAdminUrl}, shared_token_encrypted=${patch.sharedTokenEncrypted}, self_admin_url=${patch.selfAdminUrl}, cluster_epoch=${patch.clusterEpoch}, authority_fenced=0, authority_fence_epoch=NULL, authority_fence_node_id=NULL, authority_fenced_at=NULL, updated_at=${Date.now()} WHERE id=1`;
-			await transaction`UPDATE replication_cursor SET last_applied_seq=0, bootstrapped=0 WHERE id=1`;
-			await transaction`DELETE FROM session_relay_outbox`;
-			await transaction`DELETE FROM replication_changelog`;
-			await transaction`UPDATE replication_changelog_state SET high_watermark=0 WHERE id=1`;
-			await transaction`DELETE FROM ha_cluster_members`;
-		});
-	},
-	async markBootstrapped(seq: number): Promise<void> {
-		const rows = (await db`SELECT id FROM replication_cursor WHERE id=1`) as Array<{ id: number }>;
-		if (rows.length > 0) {
-			await db`UPDATE replication_cursor SET last_applied_seq=${seq}, bootstrapped=1 WHERE id=1`;
-		} else {
-			await db`INSERT INTO replication_cursor (id,last_applied_seq,bootstrapped) VALUES (1,${seq},1)`;
-		}
-	},
-
-	async fullSnapshot(): Promise<{ seq: number; rows: ReplicationSnapshotRow[] }> {
-		return await withConsistentSnapshot(async (transaction) => {
-			const seqRows = (await transaction`SELECT high_watermark FROM replication_changelog_state WHERE id=1`) as Array<{ high_watermark: number }>;
-			const seq = Number(seqRows[0]?.high_watermark ?? 0);
-			const rows: ReplicationSnapshotRow[] = [];
-			await scanSnapshotRows(transaction, config.ha.changelogPageSize, async (row) => void rows.push(row));
-			return { seq, rows };
-		});
-	},
-
-	async streamFullSnapshot(onStart: (seq: number) => Promise<void>, onRow: (row: ReplicationSnapshotRow) => Promise<void>): Promise<void> {
-		await withConsistentSnapshot(async (transaction) => {
-			const seqRows = (await transaction`SELECT high_watermark FROM replication_changelog_state WHERE id=1`) as Array<{ high_watermark: number }>;
-			await onStart(Number(seqRows[0]?.high_watermark ?? 0));
-			await scanSnapshotRows(transaction, config.ha.changelogPageSize, onRow);
-		});
-	},
-
-	async reconcileToSnapshot(rows: ReplicationSnapshotRow[]): Promise<void> {
-		await db.begin(async (transaction) => {
-			for (const table of SNAPSHOT_TABLES) await transaction.unsafe(`DELETE FROM ${table.table}`);
-			for (const row of rows) {
-				const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
-				await applyChangelogRow(transaction, row.entity_type, row.entity_id, payload);
-			}
-			await reapplyPendingSessionRelays(transaction);
-		});
-	},
-	async clearSnapshotStaging(snapshotId?: string): Promise<void> {
-		if (snapshotId) await db`DELETE FROM replication_snapshot_staging WHERE snapshot_id=${snapshotId}`;
-		else await db`DELETE FROM replication_snapshot_staging`;
-	},
-	async stageSnapshotRows(snapshotId: string, startRow: number, rows: ReplicationSnapshotRow[]): Promise<void> {
-		if (rows.length === 0) return;
-		await db.begin(async (transaction) => {
-			for (let index = 0; index < rows.length; index += 1) {
-				const row = rows[index]!;
-				await transaction`INSERT INTO replication_snapshot_staging (snapshot_id,row_num,entity_type,entity_id,payload_json) VALUES (${snapshotId},${startRow + index},${row.entity_type},${row.entity_id},${row.payload_json})`;
-			}
-		});
-	},
-	async reconcileStagedSnapshot(snapshotId: string): Promise<void> {
-		await db.begin(async (transaction) => {
-			for (const table of SNAPSHOT_TABLES) await transaction.unsafe(`DELETE FROM ${table.table}`);
-			let offset = 0;
-			const pageSize = Math.max(1, Math.trunc(config.ha.changelogPageSize));
-			for (;;) {
-				const rows =
-					(await transaction`SELECT entity_type,entity_id,payload_json FROM replication_snapshot_staging WHERE snapshot_id=${snapshotId} ORDER BY row_num ASC LIMIT ${pageSize} OFFSET ${offset}`) as ReplicationSnapshotRow[];
-				for (const row of rows) await applyChangelogRow(transaction, row.entity_type, row.entity_id, JSON.parse(row.payload_json) as Record<string, unknown>);
-				if (rows.length < pageSize) break;
-				offset += rows.length;
-			}
-			await reapplyPendingSessionRelays(transaction);
-			await transaction`DELETE FROM replication_snapshot_staging WHERE snapshot_id=${snapshotId}`;
-		});
-	},
 	async haNodeId(): Promise<string> {
 		const rows = (await db`SELECT node_uuid FROM ha_node_identity WHERE id=1`) as Array<{ node_uuid: string }>;
 		if (!rows[0]?.node_uuid) throw new Error("HA node identity is missing; run database migrations before starting the mesh");
 		return rows[0].node_uuid;
 	},
 
-	async applyReplicatedSessionRelay(
-		nodeId: string,
-		relayId: number,
-		entityType: MultiWriterEntityType,
-		entityId: string,
-		op: "insert" | "update" | "delete",
-		payload: object | null,
-	): Promise<void> {
-		if (!nodeId || nodeId.length > 64) throw new Error("Invalid HA relay node id");
-		if (!Number.isSafeInteger(relayId) || relayId <= 0) throw new Error("Invalid HA relay id");
-		await db.begin(async (transaction) => {
-			let watermarks = (
-				isSqliteDatabase()
-					? await transaction`SELECT last_relay_id FROM replication_relay_watermarks WHERE node_id=${nodeId}`
-					: await transaction`SELECT last_relay_id FROM replication_relay_watermarks WHERE node_id=${nodeId} FOR UPDATE`
-			) as Array<{ last_relay_id: number }>;
-			if (watermarks.length === 0) {
-				await transaction`INSERT INTO replication_relay_watermarks (node_id,last_relay_id,updated_at) VALUES (${nodeId},0,${Date.now()})`;
-				watermarks = [{ last_relay_id: 0 }];
-			}
-			const lastRelayId = Number(watermarks[0]!.last_relay_id);
-			if (relayId <= lastRelayId) return;
-			const appliedPayload = await applyMultiWriterMutation(transaction, entityType, entityId, op, payload);
-			const watermark = { node_id: nodeId, last_relay_id: relayId, updated_at: Date.now() };
-			await transaction`UPDATE replication_relay_watermarks SET last_relay_id=${relayId},updated_at=${watermark.updated_at} WHERE node_id=${nodeId}`;
-			await appendChangelogEntry(transaction, entityType, entityId, op, {
-				__haRelayEvent: RELAY_EVENT_MARKER,
-				nodeId,
-				relayId,
-				op,
-				payload: op === "delete" ? null : appliedPayload,
-				watermark,
-			});
-		});
-	},
-	async pendingSessionRelayRows(limit: number): Promise<SessionRelayRow[]> {
-		return (await db`SELECT * FROM session_relay_outbox ORDER BY id ASC LIMIT ${limit}`) as SessionRelayRow[];
-	},
-	async hasPendingSessionRelay(entityType: MultiWriterEntityType, entityId: string): Promise<boolean> {
-		const rows = (await db`SELECT id FROM session_relay_outbox WHERE entity_type=${entityType} AND entity_id=${entityId} LIMIT 1`) as Array<{ id: number }>;
-		return rows.length > 0;
-	},
-	async deleteSessionRelayRows(ids: number[]): Promise<void> {
-		if (ids.length === 0) return;
-		await db`DELETE FROM session_relay_outbox WHERE id IN ${db(ids)}`;
-	},
-
-	async adoptPendingSessionRelaysAsPrimary(nodeId: string): Promise<number> {
-		let adopted = 0;
-		for (;;) {
-			const rows = await this.pendingSessionRelayRows(1);
-			const row = rows[0];
-			if (!row) return adopted;
-			const payload = row.payload_json ? (JSON.parse(row.payload_json) as object) : null;
-			await this.applyReplicatedSessionRelay(nodeId, row.id, row.entity_type, row.entity_id, row.op, payload);
-			await this.deleteSessionRelayRows([row.id]);
-			adopted += 1;
-		}
-	},
-
-	async deadLetterRelay(
-		nodeId: string,
-		relayId: number,
-		entityType: string,
-		entityId: string,
-		op: string,
-		payload: object | null,
-		reason: string,
-	): Promise<void> {
-		await db`INSERT INTO dead_lettered_relays (id,node_id,relay_id,entity_type,entity_id,op,payload_json,reason,occurred_at) VALUES (${crypto.randomUUID()},${nodeId},${relayId},${entityType},${entityId},${op},${payload === null ? null : JSON.stringify(payload)},${reason},${Date.now()})`;
-	},
-	async recentDeadLetteredRelays(limit: number): Promise<DeadLetteredRelayRecord[]> {
-		return (await db`SELECT * FROM dead_lettered_relays ORDER BY occurred_at DESC LIMIT ${limit}`) as DeadLetteredRelayRecord[];
-	},
 	// --- Site migration ---------------------------------------------------
 
 	/** Rows of one migrated table for the given scope values (site IDs or route policy IDs). */
@@ -5997,7 +5067,6 @@ export const repository = {
 	 * exactly what the primary got.
 	 */
 	async importSiteMigrationConfig(rows: SiteMigrationImportRow[]): Promise<void> {
-		assertPrimaryWritable("a migrated site");
 		for (const item of rows) assertSiteMigrationRow(item.table, item.row);
 		await db.begin(async (transaction) => {
 			for (const item of rows) {
@@ -6078,7 +5147,7 @@ export const repository = {
 	},
 };
 
-const PRIMARY_WRITE_METHOD_NAMES = [
+const CLUSTER_WRITE_METHOD_NAMES = [
 	"insertApiToken",
 	"deleteApiToken",
 	"insertSession",
@@ -6120,11 +5189,6 @@ const PRIMARY_WRITE_METHOD_NAMES = [
 	"deleteAllAdminWebauthnCredentialsForUser",
 	"replaceAdminSitePermissions",
 	"replaceAdminStreamPermissions",
-	"applyReplicatedSessionRelay",
-	"upsertHaClusterMember",
-	"deleteHaClusterMember",
-	"revertHaClusterMemberActivation",
-	"redeemHaEnrollmentCode",
 	"insertSite",
 	"updateSite",
 	"deleteSiteCascade",
@@ -6183,8 +5247,8 @@ const PRIMARY_WRITE_METHOD_NAMES = [
 
 type AsyncRepositoryMethod = (...args: unknown[]) => Promise<unknown>;
 const writableRepository = repository as unknown as Record<string, AsyncRepositoryMethod>;
-for (const methodName of PRIMARY_WRITE_METHOD_NAMES) {
+for (const methodName of CLUSTER_WRITE_METHOD_NAMES) {
 	const implementation = writableRepository[methodName]!;
-	writableRepository[methodName] = async (...args: unknown[]) =>
-		await haPrimaryWriteBarrier.runPrimaryWrite(async () => await implementation.apply(repository, args));
+	CLUSTER_WRITE_METHODS.add(methodName);
+	writableRepository[methodName] = async (...args: unknown[]) => await clusterWrite(methodName, args, async () => await implementation.apply(repository, args));
 }

@@ -1,16 +1,13 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Web } from "@rabbit-company/web";
 import { config } from "../src/config.ts";
-import { haVersionWriteGuard } from "../src/routes/ha-version-write-guard.ts";
 import { registerMonitoringRoutes } from "../src/routes/monitoring-routes.ts";
 import { createAdminUser } from "../src/services/admin-user-service.ts";
 import { createApiToken, fullAccessTokenBoundaryResponse } from "../src/services/api-token-service.ts";
-import { isPrimaryAdminWriteRequest } from "../src/services/ha-write-barrier.ts";
 import { routedPath } from "../src/utils/http.ts";
 
 const ORIGIN = "http://gateway.test";
 const MONITORING_PATHS = ["/_burrowgate/api/v1/sites", "/_burrowgate/api/v1/monitoring", "/_burrowgate/api/v1/openapi.json"];
-const originalHa = { ...config.ha };
 
 function spellings(path: string): string[] {
 	const segments = path.split("/").filter(Boolean);
@@ -23,8 +20,6 @@ function spellings(path: string): string[] {
 		...segments.slice(1).map((_, index) => `/${[...segments.slice(0, index + 1), "", ...segments.slice(index + 1)].join("/")}`),
 	];
 }
-
-afterEach(() => Object.assign(config.ha, originalHa));
 
 describe("routedPath", () => {
 	test("reads a path the way the router matches it", () => {
@@ -113,27 +108,6 @@ describe("monitoring API under alternative path spellings", () => {
 });
 
 describe("admin API guards under alternative path spellings", () => {
-	test("the cluster version fence covers every spelling of an admin write", () => {
-		config.ha.enabled = true;
-		config.ha.role = "primary";
-		config.ha.versionMismatchNodes = [{ nodeId: "old-node", name: "old replica", version: "0.0.1" }];
-		for (const spelling of spellings("/_burrowgate/api/admin/sites")) {
-			expect(haVersionWriteGuard(new Request(ORIGIN + spelling, { method: "POST" }))?.status, spelling).toBe(409);
-		}
-		for (const spelling of spellings("/_burrowgate/api/admin/ha/leave")) {
-			expect(haVersionWriteGuard(new Request(ORIGIN + spelling, { method: "POST" })), spelling).toBeNull();
-		}
-	});
-
-	test("the primary write barrier covers every spelling of an admin write", () => {
-		for (const spelling of spellings("/_burrowgate/api/admin/sites/site-1")) {
-			expect(isPrimaryAdminWriteRequest(new Request(ORIGIN + spelling, { method: "PUT" })), spelling).toBe(true);
-		}
-		for (const spelling of spellings("/_burrowgate/api/admin/logout")) {
-			expect(isPrimaryAdminWriteRequest(new Request(ORIGIN + spelling, { method: "POST" })), spelling).toBe(false);
-		}
-	});
-
 	test("full-access tokens are confined to the admin API under every spelling", () => {
 		const bearer = { authorization: `Bearer bgat_${"a".repeat(43)}` };
 		for (const spelling of spellings("/_burrowgate/api/admin/sites")) {

@@ -190,6 +190,10 @@
 	margin-top: 12px;
 }
 
+.pad > .site-form-grid + .section-heading {
+	margin-top: 26px;
+}
+
 .site-origin-field {
 	grid-column: span 2;
 }

@@ -1,7 +1,7 @@
 # Resend
 
 Every row in the dashboard's **Recent Traffic** table can be replayed directly
-from its detail view, useful for iterating on an API endpoint without leaving
+from the **Resend** tab of its detail view, useful for iterating on an API endpoint without leaving
 the dashboard or reaching for a separate HTTP client.
 
 Resend requires **manage** access to the site (not just view access), since it

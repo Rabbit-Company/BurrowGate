@@ -28,13 +28,13 @@ afterEach(async () => {
 
 async function administratorCookie(): Promise<string> {
 	const user = await createAdminUser({ username: `cs-admin-${crypto.randomUUID()}`, password: "password123", role: "administrator" }, "test-suite");
-	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id, null, false);
+	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id);
 	return cookie.split(";")[0]!;
 }
 
 async function memberCookie(): Promise<string> {
 	const user = await createAdminUser({ username: `cs-member-${crypto.randomUUID()}`, password: "password123", role: "member" }, "test-suite");
-	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id, null, false);
+	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id);
 	return cookie.split(";")[0]!;
 }
 

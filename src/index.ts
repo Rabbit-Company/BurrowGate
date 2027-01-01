@@ -3,7 +3,7 @@ import { logger } from "@rabbit-company/web-middleware/logger";
 import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
 import { getClientIp, ipExtract, type IpExtractionPreset } from "@rabbit-company/web-middleware/ip-extract";
 import { challengeRegistry } from "./challenges/index.ts";
-import { SUPPORTED_IP_EXTRACTION_PRESETS, config, requestIsSecure, supportedIpExtractionPreset } from "./config.ts";
+import { SUPPORTED_IP_EXTRACTION_PRESETS, config, requestIsSecure, supportedIpExtractionPreset, withRequestTransport } from "./config.ts";
 import { migrate } from "./db/migrate.ts";
 import { repository } from "./db/repository.ts";
 import { registerAdminRoutes } from "./routes/admin-routes.ts";
@@ -20,12 +20,14 @@ import { runMaintenance, startMaintenance } from "./services/maintenance-service
 import { geoIpStatus, initializeAsnGeoIp, initializeGeoIp, startGeoIpRetry } from "./services/geoip-service.ts";
 import { initializeRuntimeSecrets } from "./services/runtime-bootstrap-service.ts";
 import { ensureBootstrapAdministrator, clearAllowlistFromEnvironment } from "./services/admin-user-service.ts";
-import { loadHaClusterConfigAtBoot } from "./services/ha-config-service.ts";
+import { ClusterUnavailableError, watchClusterUnavailable } from "./cluster/gate.ts";
+import { loadClusterIdentity, startLegacyClusterMigration } from "./cluster/legacy.ts";
+import { clusterRuntime } from "./cluster/runtime.ts";
 import { proxyRequest, RequestBodyTooLargeError, RequestInputRejectedError, type OriginAccessStatus } from "./services/proxy-service.ts";
 import { RequestBodyIncompleteError, RequestBodyTimeoutError } from "./services/transfer-timeout-service.ts";
 import { fullAccessTokenBoundaryResponse } from "./services/api-token-service.ts";
 import { serveStaticOrigin } from "./services/static-origin-service.ts";
-import { findAccessSession, HaSessionPublicationError, userAgentHash } from "./services/session-service.ts";
+import { findAccessSession, userAgentHash } from "./services/session-service.ts";
 import { applyPendingSiteChange, resolveSiteForHost, seedDefaultSite } from "./services/site-service.ts";
 import { resolveRoutePolicy } from "./services/route-policy-service.ts";
 import { appendRateLimitHeaders, applyRouteRateLimit } from "./services/rate-limit-service.ts";
@@ -53,18 +55,11 @@ import { registerNotificationAdminRoutes } from "./routes/notification-admin-rou
 import { registerFirewallSyncAdminRoutes } from "./routes/firewall-sync-admin-routes.ts";
 import { registerCrowdSecAdminRoutes } from "./routes/crowdsec-admin-routes.ts";
 import { registerDnsAdminRoutes } from "./routes/dns-admin-routes.ts";
-import { registerHaClusterAdminRoutes } from "./routes/ha-cluster-admin-routes.ts";
+import { registerClusterAdminRoutes } from "./routes/cluster-admin-routes.ts";
+import { clusterUnavailableResponse } from "./routes/cluster-forward.ts";
 import { registerSiteMigrationAdminRoutes } from "./routes/site-migration-admin-routes.ts";
 import { registerHostAdminRoutes } from "./routes/host-admin-routes.ts";
 import { registerLogAdminRoutes } from "./routes/log-admin-routes.ts";
-import { haVersionWriteGuard } from "./routes/ha-version-write-guard.ts";
-import {
-	HaPrimaryAuthorityFenceError,
-	HaPromotionWriteFenceError,
-	HaQuorumLossFenceError,
-	haPrimaryWriteBarrier,
-	isPrimaryAdminWriteRequest,
-} from "./services/ha-write-barrier.ts";
 import { firewallSyncService } from "./services/firewall-sync-service.ts";
 import { OPENMETRICS_PATH, openMetricsResponse } from "./services/openmetrics-service.ts";
 import { originHealthManager } from "./services/origin-health-service.ts";
@@ -96,8 +91,6 @@ import { loadStreamRuleSets } from "./services/stream-ruleset-loader.ts";
 import { registerPendingChangeApplier, startPendingChangeScheduler } from "./services/pending-change-service.ts";
 import { applyPendingStreamChange } from "./services/stream-service.ts";
 import { updateCheckManager } from "./services/update-check-service.ts";
-import { haMeshService } from "./services/ha-mesh-service.ts";
-import { haElectionService } from "./services/ha-election-service.ts";
 import { processLifecycle } from "./services/process-lifecycle-service.ts";
 import { dailyFileLogs } from "./services/daily-file-log-service.ts";
 import packageMetadata from "../package.json" with { type: "json" };
@@ -129,13 +122,25 @@ process.on("unhandledRejection", (reason) => {
 	void processLifecycle.gracefulRestart("unhandledRejection", 1);
 });
 
+async function onceClusterSaves(name: string, task: () => Promise<void>): Promise<void> {
+	try {
+		await task();
+	} catch (error) {
+		if (!(error instanceof ClusterUnavailableError)) throw error;
+		Logger.warn(`Waiting for a cluster leader before ${name}`);
+		setTimeout(() => void onceClusterSaves(name, task).catch((failure) => Logger.error(`Failed ${name}`, { error: failure })), 10_000).unref();
+	}
+}
+
 await dailyFileLogs.initialize();
 await initializeRuntimeSecrets();
-await migrate();
-await loadHaClusterConfigAtBoot();
-await haMeshService.prepareForRuntimeAtBoot();
+await clusterRuntime.boot(async () => {
+	await migrate();
+	await loadClusterIdentity();
+});
+await startLegacyClusterMigration();
 await ensureBootstrapAdministrator();
-await clearAllowlistFromEnvironment();
+await onceClusterSaves("clearing an administrator's IP allowlist", clearAllowlistFromEnvironment);
 await initializeGeoIp();
 await initializeAsnGeoIp();
 startGeoIpRetry();
@@ -155,13 +160,11 @@ connectivityMonitor.start();
 systemMonitor.start();
 notificationService.start();
 firewallSyncService.start();
-// Every node polls the LAPI itself. Decisions are never replicated, so a replica keeps enforcing
-// while the primary is unreachable.
+// Every server polls the LAPI itself. Decisions are never copied between servers, so a follower
+// keeps enforcing while the leader is unreachable.
 crowdSecService.onDecisionsChanged(() => streamProxyManager.enforceCrowdSecDecisions());
 await crowdSecService.start();
 updateCheckManager.start();
-await haMeshService.start();
-haElectionService.start();
 startBandwidthMetrics();
 startBandwidthLimitCleanup();
 startChallengeFailureBanCleanup();
@@ -203,12 +206,21 @@ app.use(async (ctx, next) => {
 		if (site) ctx.state.site = site;
 		preset = supportedIpExtractionPreset(site?.ip_extraction_preset);
 	}
+	const forwardedClient = clusterRuntime.forwardedClient(ctx.req);
+	if (forwardedClient) {
+		ctx.clientIp = forwardedClient;
+		return await next();
+	}
 	const proxyConnection = incomingProxyConnection(ctx.req);
 	if (proxyConnection) {
 		ctx.clientIp = normalizeProxyAddress(proxyConnection.sourceAddress);
+		clusterRuntime.rememberClient(ctx.req, ctx.clientIp);
 		return await next();
 	}
-	return await clientIpExtractors.get(preset)!(ctx, next);
+	return await clientIpExtractors.get(preset)!(ctx, async () => {
+		clusterRuntime.rememberClient(ctx.req, ctx.clientIp);
+		return await next();
+	});
 });
 app.use(
 	logger({
@@ -233,31 +245,12 @@ app.use("/_burrowgate/api/access/session/introspect", rateLimit({ windowMs: 60_0
 // Deliveries carry a whole site and are authenticated by a one-use code, so there is never a reason for many.
 app.use("/_burrowgate/api/admin/site-migrations/incoming", rateLimit({ windowMs: 60_000, max: 30, headers: true }));
 app.use(async (ctx, next) => fullAccessTokenBoundaryResponse(ctx.req) ?? (await next()));
-app.use(async (ctx, next) => {
-	const blocked = haVersionWriteGuard(ctx.req);
-	if (blocked) return blocked;
-	if (config.ha.enabled && config.ha.role === "primary" && isPrimaryAdminWriteRequest(ctx.req)) {
-		try {
-			return await haPrimaryWriteBarrier.runPrimaryWrite(async () => await next());
-		} catch (error) {
-			if (error instanceof HaPrimaryAuthorityFenceError) {
-				return jsonResponse({ error: error.message, code: "ha_primary_authority_fenced" }, 503);
-			}
-			if (error instanceof HaPromotionWriteFenceError) {
-				return jsonResponse({ error: error.message, code: "ha_promotion_in_progress" }, 503);
-			}
-			if (error instanceof HaQuorumLossFenceError) {
-				return jsonResponse({ error: error.message, code: "ha_quorum_lost" }, 503);
-			}
-			throw error;
-		}
-	}
-	return await next();
+app.use("/_burrowgate/api/*", async (_ctx, next) => {
+	const { result, unavailable } = await watchClusterUnavailable(async () => await next());
+	return unavailable && result instanceof Response ? await clusterUnavailableResponse(result, unavailable) : result;
 });
 app.onError((error, ctx) => {
-	if (error instanceof HaSessionPublicationError) return jsonResponse({ error: error.message, code: "ha_session_publication_failed" }, 503);
-	if (error instanceof HaPrimaryAuthorityFenceError) return jsonResponse({ error: error.message, code: "ha_primary_authority_fenced" }, 503);
-	if (error instanceof HaQuorumLossFenceError) return jsonResponse({ error: error.message, code: "ha_quorum_lost" }, 503);
+	if (error instanceof ClusterUnavailableError) return jsonResponse({ error: error.message, code: error.code }, 503);
 	const request: Request = ctx.req;
 	Logger.error("Unhandled request error", {
 		error,
@@ -279,14 +272,14 @@ registerNotificationAdminRoutes(app);
 registerFirewallSyncAdminRoutes(app);
 registerCrowdSecAdminRoutes(app);
 registerDnsAdminRoutes(app);
-registerHaClusterAdminRoutes(app);
+registerClusterAdminRoutes(app);
 registerSiteMigrationAdminRoutes(app);
 registerHostAdminRoutes(app);
 registerLogAdminRoutes(app);
 if (config.openMetrics.enabled) app.get(OPENMETRICS_PATH, (ctx) => openMetricsResponse(ctx.req));
 app.get("/_burrowgate/health", () => {
 	const geoip = geoIpStatus();
-	const ready = haMeshService.ready();
+	const ready = clusterRuntime.ready();
 	return jsonResponse(
 		{
 			status: ready ? "ok" : "starting",
@@ -1102,6 +1095,12 @@ for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
 	app.addRoute(method, "/*", gatewayWithRequestId);
 }
 
+clusterRuntime.onForwardedRequest(async (request, transport) => {
+	const client = clusterRuntime.forwardedClient(request) ?? "0.0.0.0";
+	const server = { requestIP: () => ({ address: client, port: 0, family: client.includes(":") ? "IPv6" : "IPv4" }), upgrade: () => false };
+	const web = app as unknown as { handleBun(request: Request, server: unknown): Promise<Response> };
+	return await withRequestTransport(transport, async () => await web.handleBun(request, server));
+});
 const listenerManager = new TlsListenerManager(app);
 await listenerManager.start();
 await streamProxyManager.start();

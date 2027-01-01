@@ -16,7 +16,6 @@ import {
 const originalDataDirectory = config.dataDirectory;
 const originalCaFile = config.ha.caFile;
 const originalBootstrapTls = config.bootstrapTls;
-const originalHaEnabled = config.ha.enabled;
 const originalHaTlsCertFile = config.ha.tlsCertFile;
 const originalHaTlsKeyFile = config.ha.tlsKeyFile;
 const originalSelfAdminUrl = config.ha.selfAdminUrl;
@@ -26,7 +25,6 @@ afterEach(async () => {
 	config.dataDirectory = originalDataDirectory;
 	config.ha.caFile = originalCaFile;
 	config.bootstrapTls = originalBootstrapTls;
-	config.ha.enabled = originalHaEnabled;
 	config.ha.tlsCertFile = originalHaTlsCertFile;
 	config.ha.tlsKeyFile = originalHaTlsKeyFile;
 	config.ha.selfAdminUrl = originalSelfAdminUrl;
@@ -79,7 +77,6 @@ describe("readPinnedHaCertificate / pinnedHaTlsOptions", () => {
 describe("bootstrapTlsOption reuses the HA mesh certificate when HA is enabled", () => {
 	test("returns undefined when bootstrap TLS is disabled, regardless of HA", async () => {
 		config.bootstrapTls = false;
-		config.ha.enabled = true;
 
 		expect(await bootstrapTlsOption()).toBeNull();
 	});
@@ -88,7 +85,6 @@ describe("bootstrapTlsOption reuses the HA mesh certificate when HA is enabled",
 		tempDir = await mkdtemp(join(tmpdir(), "bg-ha-tls-test-"));
 		config.dataDirectory = tempDir;
 		config.bootstrapTls = true;
-		config.ha.enabled = true;
 		config.ha.tlsCertFile = null;
 		config.ha.tlsKeyFile = null;
 
@@ -97,19 +93,6 @@ describe("bootstrapTlsOption reuses the HA mesh certificate when HA is enabled",
 
 		expect(bootstrap?.cert).toBe(meshCertificate.cert);
 		expect(bootstrap?.key).toBe(meshCertificate.key);
-	});
-
-	test("falls back to its own separately generated certificate when HA is disabled", async () => {
-		tempDir = await mkdtemp(join(tmpdir(), "bg-ha-tls-test-"));
-		config.dataDirectory = tempDir;
-		config.bootstrapTls = true;
-		config.ha.enabled = false;
-
-		const bootstrap = await bootstrapTlsOption();
-
-		expect(bootstrap).not.toBeNull();
-		expect(await Bun.file(join(tempDir, "tls", "ha-cert.pem")).exists()).toBe(false);
-		expect(await Bun.file(join(tempDir, "tls", "bootstrap-cert.pem")).exists()).toBe(true);
 	});
 });
 

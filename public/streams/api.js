@@ -1,4 +1,3 @@
-import { setPendingDurabilityWarning } from "../admin-shared.js";
 import { ADMIN_API, mutationHeaders } from "./config.js";
 
 export function queryString(values) {
@@ -15,7 +14,6 @@ export async function api(path, options = {}) {
 	}
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error ?? "Request failed");
-	if (data && typeof data === "object" && "durabilityConfirmed" in data) setPendingDurabilityWarning(data.durabilityConfirmed === false);
 	return data;
 }
 

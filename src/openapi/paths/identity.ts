@@ -1,8 +1,6 @@
 import { SEARCH_PARAMETER_DESCRIPTION } from "./search.ts";
 import { errorResponse, jsonBody, jsonResponse, ref, type PathItemObject } from "../types.ts";
 
-const HA_INTERNAL_SECURITY = [{ HaSharedToken: [] }];
-
 export const identityPaths: Record<string, PathItemObject> = {
 	"/me": {
 		get: {
@@ -406,72 +404,37 @@ export const identityPaths: Record<string, PathItemObject> = {
 		},
 	},
 
-	"/ha/certificate": {
-		get: {
-			summary: "[HA-internal] Fetch this node's HA mesh TLS certificate",
-			description:
-				"Called by a joining or reconnecting HA node to pin this node's certificate. Authenticated with a per-node HA bearer credential, not a dashboard session or API token - see the `HaSharedToken` security scheme.",
-			tags: ["HA-internal"],
-			operationId: "haGetCertificate",
-			security: HA_INTERNAL_SECURITY,
-			responses: {
-				"200": jsonResponse("", {
-					type: "object",
-					required: ["cert"],
-					properties: { cert: { type: "string", description: "PEM-encoded certificate (private key withheld)." } },
-				}),
-				"401": errorResponse("Missing or invalid HA bearer credential."),
-				"404": errorResponse("High availability is not enabled on this node."),
-			},
-		},
-	},
-	"/ha/resolve-admin-session": {
+	"/ha/migrate-member": {
 		post: {
-			summary: "[HA-internal] Resolve a session token hash to its session record",
+			summary: "[Cluster-internal] Carry a replica of the previous version over",
 			description:
-				"Called by a replica to validate a dashboard session cookie it received directly, by asking the primary (the source of truth for sessions). Primary-only. Authenticated with a per-node HA bearer credential - see the `HaSharedToken` security scheme.",
-			tags: ["HA-internal"],
-			operationId: "haResolveAdminSession",
-			security: HA_INTERNAL_SECURITY,
+				"Called by a server that was a replica of a cluster of the previous version, once its primary runs this version. The caller and this server prove to each other that they know the credential the replica received when it joined the old cluster. The credential itself is never sent. `proof` is the HMAC-SHA256 of `request` under the SHA-256 of that credential, and the answer is signed the same way.",
+			tags: ["HA cluster"],
+			operationId: "migrateHaMember",
+			security: [],
 			requestBody: jsonBody({
 				type: "object",
-				required: ["tokenHash"],
-				properties: { tokenHash: { type: "string", pattern: "^[a-f0-9]{64}$", description: "SHA-256 hex digest of the session token." } },
-			}),
-			responses: {
-				"200": jsonResponse("`session` is null if the token hash is unknown or the session has expired.", {
-					type: "object",
-					required: ["session"],
-					properties: { session: { oneOf: [{ type: "null" }, ref("AdminSessionRecord")] } },
-				}),
-				"400": errorResponse("Invalid token hash, or this node is not the HA primary."),
-				"401": errorResponse("Missing or invalid HA bearer credential."),
-				"404": errorResponse("High availability is not enabled on this node."),
-			},
-		},
-	},
-	"/ha/consume-recovery-code": {
-		post: {
-			summary: "[HA-internal] Consume a two-factor recovery code on behalf of a replica",
-			description:
-				"Called by a replica when a user signs in with a recovery code, since recovery codes may only be consumed once and the primary is the source of truth. Primary-only. Authenticated with a per-node HA bearer credential - see the `HaSharedToken` security scheme.",
-			tags: ["HA-internal"],
-			operationId: "haConsumeRecoveryCode",
-			security: HA_INTERNAL_SECURITY,
-			requestBody: jsonBody({
-				type: "object",
-				required: ["userId", "codeHash"],
-				properties: { userId: { type: "string" }, codeHash: { type: "string", description: "Hash of the recovery code, as stored." } },
+				required: ["request", "proof"],
+				properties: {
+					request: {
+						type: "string",
+						description: "JSON text with `nodeId`, `fingerprint`, `address`, `epoch` and a random `nonce`.",
+					},
+					proof: { type: "string", description: "HMAC-SHA256 of the request text, as hex." },
+				},
 			}),
 			responses: {
 				"200": jsonResponse("", {
 					type: "object",
-					required: ["consumed"],
-					properties: { consumed: { type: "boolean", description: "False if the code was already used, or never existed, for this user." } },
+					required: ["answer", "proof"],
+					properties: {
+						answer: { type: "string", description: "JSON text with the `roster`, the caller's `nonce` and the `status`." },
+						proof: { type: "string", description: "HMAC-SHA256 of the answer text, as hex." },
+					},
 				}),
-				"400": errorResponse("userId and codeHash are required, or this node is not the HA primary."),
-				"401": errorResponse("Missing or invalid HA bearer credential."),
-				"404": errorResponse("High availability is not enabled on this node."),
+				"400": errorResponse("The request is incomplete."),
+				"401": errorResponse("The proof does not match, or the caller is not an active member."),
+				"409": errorResponse("This server does not lead the new cluster yet, or the caller followed another primary before the upgrade."),
 			},
 		},
 	},

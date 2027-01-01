@@ -1,3 +1,4 @@
+import { clusterLeads } from "../cluster/gate.ts";
 import { lookup, resolveCname, resolveNs, resolveTxt, Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
 import { AcmeClient, AcmeError, generateKey, type Challenge, type KeyInput } from "@rabbit-company/acme";
@@ -321,7 +322,7 @@ export async function issueLetsEncryptCertificate(
 }
 
 export async function renewDueCertificates(): Promise<void> {
-	if (config.ha.enabled && config.ha.role === "replica") return;
+	if (!clusterLeads()) return;
 	const records = await repository.dueAcmeCertificates(Date.now());
 	for (const record of records) {
 		const site = await repository.siteById(record.site_id);

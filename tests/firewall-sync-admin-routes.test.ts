@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { clusterRuntime } from "../src/cluster/runtime.ts";
 import { Web } from "@rabbit-company/web";
 import { config } from "../src/config.ts";
 import { repository } from "../src/db/repository.ts";
@@ -16,13 +17,13 @@ afterEach(async () => {
 
 async function administratorCookie(): Promise<string> {
 	const user = await createAdminUser({ username: `fw-admin-${crypto.randomUUID()}`, password: "password123", role: "administrator" }, "test-suite");
-	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id, null, false);
+	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id);
 	return cookie.split(";")[0]!;
 }
 
 async function memberCookie(): Promise<string> {
 	const user = await createAdminUser({ username: `fw-member-${crypto.randomUUID()}`, password: "password123", role: "member" }, "test-suite");
-	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id, null, false);
+	const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id);
 	return cookie.split(";")[0]!;
 }
 
@@ -231,20 +232,12 @@ describe("firewall sync whitelist routes", () => {
 });
 
 describe("replica forwarding for firewall sync routes", () => {
-	const originalEnabled = config.ha.enabled;
-	const originalRole = config.ha.role;
-	const originalPrimaryAdminUrl = config.ha.primaryAdminUrl;
-
 	afterEach(() => {
-		config.ha.enabled = originalEnabled;
-		config.ha.role = originalRole;
-		config.ha.primaryAdminUrl = originalPrimaryAdminUrl;
+		clusterRuntime.setWaiting(null);
 	});
 
 	function asReplicaWithNoPrimary(): void {
-		config.ha.enabled = true;
-		config.ha.role = "replica";
-		config.ha.primaryAdminUrl = null;
+		clusterRuntime.setWaiting("This server waits for a leader");
 	}
 
 	test("POST /providers forwards instead of writing locally", async () => {
@@ -257,8 +250,8 @@ describe("replica forwarding for firewall sync routes", () => {
 				body: JSON.stringify({ name: "x", type: "nftables", acknowledgedNoWhitelist: true, config: { nftBinaryPath: "nft" } }),
 			}),
 		);
-		expect(response.status).toBe(500);
-		expect(((await response.json()) as { error: string }).error).toContain("misconfigured");
+		expect(response.status).toBe(503);
+		expect(((await response.json()) as { error: string }).error).toContain("waits for a leader");
 	});
 
 	test("PUT /providers/:id forwards instead of writing locally", async () => {
@@ -275,8 +268,8 @@ describe("replica forwarding for firewall sync routes", () => {
 		const updated = await app.handle(
 			req(`/providers/${id}`, cookie, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "y" }) }),
 		);
-		expect(updated.status).toBe(500);
-		expect(((await updated.json()) as { error: string }).error).toContain("misconfigured");
+		expect(updated.status).toBe(503);
+		expect(((await updated.json()) as { error: string }).error).toContain("waits for a leader");
 	});
 
 	test("DELETE /providers/:id forwards instead of writing locally", async () => {
@@ -291,8 +284,8 @@ describe("replica forwarding for firewall sync routes", () => {
 		const { id } = (await response.json()) as { id: string };
 		asReplicaWithNoPrimary();
 		const deleted = await app.handle(req(`/providers/${id}`, cookie, { method: "DELETE" }));
-		expect(deleted.status).toBe(500);
-		expect(((await deleted.json()) as { error: string }).error).toContain("misconfigured");
+		expect(deleted.status).toBe(503);
+		expect(((await deleted.json()) as { error: string }).error).toContain("waits for a leader");
 	});
 
 	test("POST /providers/:id/sync-now runs locally on a replica instead of forwarding", async () => {
@@ -308,9 +301,7 @@ describe("replica forwarding for firewall sync routes", () => {
 		asReplicaWithNoPrimary();
 		const synced = await app.handle(req(`/providers/${id}/sync-now`, cookie, { method: "POST" }));
 
-		if (synced.status === 500) {
-			expect(((await synced.json()) as { error: string }).error).not.toContain("misconfigured");
-		}
+		expect(synced.status).not.toBe(503);
 	});
 
 	test("POST /whitelist forwards instead of writing locally", async () => {
@@ -323,8 +314,8 @@ describe("replica forwarding for firewall sync routes", () => {
 				body: JSON.stringify({ networkCidr: "203.0.113.4/32" }),
 			}),
 		);
-		expect(response.status).toBe(500);
-		expect(((await response.json()) as { error: string }).error).toContain("misconfigured");
+		expect(response.status).toBe(503);
+		expect(((await response.json()) as { error: string }).error).toContain("waits for a leader");
 	});
 
 	test("DELETE /whitelist/:id forwards instead of writing locally", async () => {
@@ -339,7 +330,7 @@ describe("replica forwarding for firewall sync routes", () => {
 		const { id } = (await response.json()) as { id: string };
 		asReplicaWithNoPrimary();
 		const deleted = await app.handle(req(`/whitelist/${id}`, cookie, { method: "DELETE" }));
-		expect(deleted.status).toBe(500);
-		expect(((await deleted.json()) as { error: string }).error).toContain("misconfigured");
+		expect(deleted.status).toBe(503);
+		expect(((await deleted.json()) as { error: string }).error).toContain("waits for a leader");
 	});
 });

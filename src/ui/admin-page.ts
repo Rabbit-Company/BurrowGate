@@ -1023,7 +1023,7 @@ ${usersModalMarkup()}
   </div>
 </div>
 <div id="modal-event" class="modal-overlay hidden" data-modal="event">
-  <div class="modal modal-xlarge">
+  <div class="modal modal-detail">
     <div class="modal-header"><h2>Request detail</h2><button class="button secondary icon-button modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
     <div class="modal-body">
       <div id="eventDetailBody">Loading</div>

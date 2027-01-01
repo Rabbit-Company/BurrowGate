@@ -1,3 +1,4 @@
+import { clusterLeads } from "../cluster/gate.ts";
 import { config } from "../config.ts";
 import { repository } from "../db/repository.ts";
 import { Logger } from "../logger.ts";
@@ -104,7 +105,7 @@ export function pendingChangeView(record: PendingChangeRecord) {
 let running = false;
 
 export async function applyDuePendingChanges(): Promise<void> {
-	if (config.ha.enabled && config.ha.role === "replica") return;
+	if (!clusterLeads()) return;
 	if (running) return;
 	running = true;
 	try {

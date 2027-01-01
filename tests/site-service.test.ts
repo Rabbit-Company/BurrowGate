@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { installClusterGate } from "../src/cluster/gate.ts";
 import { config } from "../src/config.ts";
 import { repository } from "../src/db/repository.ts";
 import { createSite, outboundFetchProtocolOption, seedDefaultSite, siteRestartRequired, siteView, updateSite } from "../src/services/site-service.ts";
@@ -177,22 +178,16 @@ describe("outboundFetchProtocolOption", () => {
 });
 
 describe("seedDefaultSite", () => {
-	let previousEnabled: boolean;
-	let previousRole: typeof config.ha.role;
 	let previousSeed: boolean;
 
 	afterEach(() => {
-		config.ha.enabled = previousEnabled;
-		config.ha.role = previousRole;
+		installClusterGate(null);
 		config.seedDefaultSite = previousSeed;
 	});
 
-	test("does not seed (or throw) on a replica", async () => {
-		previousEnabled = config.ha.enabled;
-		previousRole = config.ha.role;
+	test("does not seed (or throw) on a follower", async () => {
 		previousSeed = config.seedDefaultSite;
-		config.ha.enabled = true;
-		config.ha.role = "replica";
+		installClusterGate({ write: async (_method, _args, run) => await run(), note: () => undefined, leads: () => false });
 		config.seedDefaultSite = true;
 		const countBefore = (await repository.allSites()).length;
 
