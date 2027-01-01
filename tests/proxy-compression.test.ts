@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { proxyRequest, RequestBodyTooLargeError } from "../src/services/proxy-service.ts";
 import { RequestBodyIncompleteError } from "../src/services/transfer-timeout-service.ts";
 import type { ResolvedHttpPolicy } from "../src/services/http-policy-service.ts";
+import { unlimitedSpeedLimitPolicy } from "../src/services/speed-limit-service.ts";
 import type { SiteRecord } from "../src/types.ts";
 
 const plainBody = new TextEncoder().encode("Compressed reverse-proxy response from a qBittorrent or Sonarr-like origin.");
@@ -78,6 +79,7 @@ const headerPolicy: ResolvedHttpPolicy = {
 	protection: { mode: "disabled", rulesetId: "default", excludedRuleIds: [] },
 	banDurations: { low: 0, medium: 600, high: 3_600, critical: 86_400 },
 	bandwidthLimit: { enabled: false, maxBytes: 50 * 1_024 * 1_024, windowSeconds: 60, banSeconds: 3_600, scopeId: "site-test" },
+	speedLimit: unlimitedSpeedLimitPolicy(),
 	bodyCapture: { mode: "disabled", maxRequestBytes: 4_096, maxResponseBytes: 4_096, expiresAt: null, contentTypes: ["*"] },
 	headerCapture: { mode: "disabled", redactAuthHeaders: true, redactedHeaders: [], expiresAt: null },
 	cors: {

@@ -288,6 +288,11 @@ async function buildRecord(siteId: string, input: RoutePolicyInput, existing?: R
 	};
 }
 
+/** Builds the row a save would write, after the same checks, without saving anything. */
+export async function routePolicyRecordFromInput(siteId: string, input: RoutePolicyInput, existing?: RoutePolicyRecord): Promise<RoutePolicyRecord> {
+	return await buildRecord(siteId, input, existing);
+}
+
 export async function createRoutePolicy(siteId: string, input: RoutePolicyInput): Promise<RoutePolicyRecord> {
 	if (!(await repository.siteById(siteId))) throw new Error("Site not found");
 	const policy = await buildRecord(siteId, input);

@@ -11,7 +11,16 @@ import {
 import { datetimeLocalToEpochMs, formatDate } from "./format.js";
 import { readHttpPolicy, writeHttpPolicy } from "./http-policy.js";
 import { setActiveTab } from "./main.js";
-import { applySiteHealthStatus, loadOrigins, loadSiteHealth, resetOriginForm, updateHealthControls, updateSiteOriginTypeControls } from "./origins.js";
+import {
+	applySiteHealthStatus,
+	applySiteTunnel,
+	loadOrigins,
+	loadSiteHealth,
+	resetOriginForm,
+	siteTunnelPayload,
+	updateHealthControls,
+	updateSiteOriginTypeControls,
+} from "./origins.js";
 import {
 	readCrowdSecPolicy,
 	readNetworkPrivacyPolicy,
@@ -117,6 +126,7 @@ export function resetSiteForm() {
 	byId("siteEnabled").checked = true;
 	byId("siteOriginType").value = "proxy";
 	byId("siteStaticIndexFile").value = "";
+	applySiteTunnel(null);
 	updateSiteOriginTypeControls();
 	byId("siteDefaultAccessMode").value = "challenge";
 	byId("siteIpExtractionPreset").value = "direct";
@@ -166,6 +176,7 @@ export function resetSiteForm() {
 	byId("saveSite").textContent = "Create";
 	byId("deleteSite").classList.add("hidden");
 	byId("cancelSiteEdit").classList.add("hidden");
+	byId("openSiteTemplate").classList.add("hidden");
 	byId("generatedSecretPanel").classList.add("hidden");
 	byId("generatedSecretPanel").dataset.available = "false";
 	byId("siteTlsPanel").classList.add("hidden");
@@ -186,6 +197,7 @@ export function editSite(id) {
 	byId("siteStaticRoot").value = site.staticRoot ?? "";
 	byId("siteStaticIndexFile").value = site.staticIndexFile ?? "";
 	byId("siteStaticSpaFallback").checked = Boolean(site.staticSpaFallback);
+	applySiteTunnel(site);
 	updateSiteOriginTypeControls();
 	byId("siteSessionTtl").value = String(site.sessionTtlSeconds);
 	byId("siteEventRetentionDays").value = String(site.eventRetentionDays ?? store.defaultEventRetentionDays);
@@ -240,6 +252,7 @@ export function editSite(id) {
 	byId("saveSite").textContent = "Save changes";
 	byId("deleteSite").classList.remove("hidden");
 	byId("cancelSiteEdit").classList.remove("hidden");
+	byId("openSiteTemplate").classList.remove("hidden");
 	byId("generatedSecretPanel").classList.add("hidden");
 	byId("generatedSecretPanel").dataset.available = "false";
 	renderSitePendingChangeBanner(site.id);
@@ -302,6 +315,7 @@ async function saveSite(event) {
 		publicHost: byId("sitePublicHost").value.trim(),
 		originType: byId("siteOriginType").value,
 		originUrl: byId("siteOriginUrl").value.trim(),
+		...siteTunnelPayload(),
 		staticRoot: byId("siteStaticRoot").value.trim(),
 		enabled: byId("siteEnabled").checked,
 		defaultAccessMode: byId("siteDefaultAccessMode").value,

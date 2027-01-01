@@ -472,6 +472,13 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
               <label><span>Window (seconds)</span><input id="routeHttpBandwidthLimitWindowSeconds" class="input" type="number" min="1" max="3600" step="1" placeholder="Inherit site"></label>
               <label><span>Ban duration (seconds)</span><input id="routeHttpBandwidthLimitBanSeconds" class="input" type="number" min="0" max="2592000" step="1" placeholder="Inherit site"></label>
             </div>
+            <div class="section-heading error-response-heading"><div><h3>Speed limit</h3><p class="muted">Slows traffic on this route down and never blocks it. A route with its own limit is counted separately from the rest of the site. Blank inherits the site and 0 removes the limit for this route.</p></div></div>
+            <div class="site-form-grid">
+              <label><span>Download per visitor (Mbit/s)</span><input id="routeHttpSpeedLimitDownload" class="input" type="number" min="0" max="100000" step="any" placeholder="Inherit site"></label>
+              <label><span>Upload per visitor (Mbit/s)</span><input id="routeHttpSpeedLimitUpload" class="input" type="number" min="0" max="100000" step="any" placeholder="Inherit site"></label>
+              <label><span>Total download (Mbit/s)</span><input id="routeHttpSpeedLimitTotalDownload" class="input" type="number" min="0" max="100000" step="any" placeholder="Inherit site"></label>
+              <label><span>Total upload (Mbit/s)</span><input id="routeHttpSpeedLimitTotalUpload" class="input" type="number" min="0" max="100000" step="any" placeholder="Inherit site"></label>
+            </div>
           </section>
           <section class="error-response-editor hidden" data-route-editor-panel="http">
             <div class="section-heading error-response-heading"><div><h3>HTTP headers and request limits</h3><p class="muted">Add route-specific header rules and override the site's request limits. Route header rules take precedence over matching site rules.</p></div></div>
@@ -600,12 +607,12 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
 <section id="panel-sites" class="tab-panel hidden">
   <div class="sites-layout">
     <article class="card sites-list-card">
-      <div class="pad section-heading"><div><h2>Protected sites</h2><p class="muted">Select a site to inspect its traffic, sessions, and rules.</p></div><button id="newSite" class="button" type="button">Create</button></div>
+      <div class="pad section-heading"><div><h2>Protected sites</h2><p class="muted">Select a site to inspect its traffic, sessions, and rules.</p></div><div class="row"><button id="importSiteTemplate" class="button secondary" type="button">Import</button><button id="newSite" class="button" type="button">Create</button></div></div>
       <div id="sitesList" class="sites-list"><div class="empty-state-inline"><span class="spinner"></span> Loading sites</div></div>
     </article>
     <article class="card site-editor-card">
       <div class="pad">
-        <div class="section-heading site-editor-heading"><div><h2 id="siteFormTitle">Create site</h2><p id="siteFormSubtitle" class="muted">Add another hostname and origin to BurrowGate.</p></div><button id="cancelSiteEdit" class="button secondary compact hidden" type="button">Cancel edit</button></div>
+        <div class="section-heading site-editor-heading"><div><h2 id="siteFormTitle">Create site</h2><p id="siteFormSubtitle" class="muted">Add another hostname and origin to BurrowGate.</p></div><div class="row"><button id="openSiteTemplate" class="button secondary compact hidden" type="button">Template</button><button id="cancelSiteEdit" class="button secondary compact hidden" type="button">Cancel edit</button></div></div>
         <nav class="site-editor-tabs" aria-label="Site settings" role="tablist">
           <button class="site-editor-tab active" role="tab" type="button" data-site-editor-tab="general" aria-selected="true">General</button>
           <button class="site-editor-tab" role="tab" type="button" data-site-editor-tab="access" aria-selected="false">Access</button>
@@ -630,6 +637,9 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
               <label><span>Public host</span><input id="sitePublicHost" class="input" name="publicHost" maxlength="255" placeholder="example.com or localhost" required><small class="muted">Hostname and optional port, without a scheme or path.</small></label>
               <label><span>Origin type</span><select id="siteOriginType" class="select"><option value="proxy">Reverse proxy (HTTP/HTTPS)</option><option value="static">Static files (served from disk)</option></select><small class="muted">Static files are served directly by BurrowGate from a folder, with no backend process required.</small></label>
               <label class="site-origin-field" id="siteOriginUrlGroup"><span>Origin URL</span><input id="siteOriginUrl" class="input" name="originUrl" type="url" placeholder="http://127.0.0.1:3000"><small class="muted">HTTP or HTTPS origin. A path prefix is supported.</small></label>
+              <label class="site-origin-field hidden" id="siteTunnelGroup"><span>Tunnel</span><select id="siteTunnel" class="select"><option value="">No tunnel, connect directly</option></select><small class="muted">Reach the origin through an agent in another network, such as a home server. The origin URL is then the address as the agent sees it. Only administrators can change this.</small></label>
+              <label class="hidden" id="siteTunnelFromHomeGroup"><span>Speed limit from home (Mbit/s)</span><input id="siteTunnelFromHome" class="input" type="number" min="0" max="100000" step="0.1" placeholder="No limit"><small class="muted">Caps responses and downloads leaving the agent's network, which is the upload side of a home line. Leave blank for no limit.</small></label>
+              <label class="hidden" id="siteTunnelToHomeGroup"><span>Speed limit towards home (Mbit/s)</span><input id="siteTunnelToHome" class="input" type="number" min="0" max="100000" step="0.1" placeholder="No limit"><small class="muted">Caps requests and uploads sent to the agent's network. Leave blank for no limit.</small></label>
               <label class="site-origin-field hidden" id="siteStaticRootGroup"><span>Static folder</span><div class="secret-row"><input id="siteStaticRoot" class="input" placeholder="Use Browse to choose a folder" readonly><button id="browseSiteStaticRoot" class="button secondary" type="button">Browse</button></div><small class="muted">Folder to serve, picked from BurrowGate's static-sites directory.</small></label>
               <label class="hidden" id="siteStaticIndexGroup"><span>Index file</span><input id="siteStaticIndexFile" class="input" maxlength="255" placeholder="index.html"><small class="muted">Served for a directory request, and for any unmatched path when SPA fallback is on.</small></label>
               <label class="check-row hidden" id="siteStaticSpaFallbackGroup"><input id="siteStaticSpaFallback" type="checkbox"><span><strong>SPA fallback</strong><small class="muted">Serve the index file for any unmatched path. Single-page apps with client-side routing need this.</small></span></label>
@@ -664,6 +674,13 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
 							<label><span>Threshold (MiB)</span><input id="siteHttpBandwidthLimitMaxMiB" class="input" type="number" min="1" step="1" value="50" required></label>
 							<label><span>Window (seconds)</span><input id="siteHttpBandwidthLimitWindowSeconds" class="input" type="number" min="1" max="3600" step="1" value="60" required></label>
 							<label><span>Ban duration (seconds)</span><input id="siteHttpBandwidthLimitBanSeconds" class="input" type="number" min="0" max="2592000" step="1" value="3600" required></label>
+						</div>
+						<div class="section-heading error-response-heading"><div><h3>Speed limit</h3><p class="muted">Slows traffic down to the speed set here and never blocks it. The visitor limits apply to each IP address across all of its connections. The total limits apply to every visitor combined. Use 0 for no limit.</p></div></div>
+						<div class="site-form-grid">
+							<label><span>Download per visitor (Mbit/s)</span><input id="siteHttpSpeedLimitDownload" class="input" type="number" min="0" max="100000" step="any" value="0" required></label>
+							<label><span>Upload per visitor (Mbit/s)</span><input id="siteHttpSpeedLimitUpload" class="input" type="number" min="0" max="100000" step="any" value="0" required></label>
+							<label><span>Total download (Mbit/s)</span><input id="siteHttpSpeedLimitTotalDownload" class="input" type="number" min="0" max="100000" step="any" value="0" required></label>
+							<label><span>Total upload (Mbit/s)</span><input id="siteHttpSpeedLimitTotalUpload" class="input" type="number" min="0" max="100000" step="any" value="0" required></label>
 						</div>
 						<button id="openProtectionDashboard" class="button secondary" type="button">Open Protection dashboard</button>
 					</section>
@@ -803,6 +820,9 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
                   <label><span>Name</span><input id="originName" class="input" form="originValidationForm" maxlength="255" placeholder="Application node 2" required><small class="muted">Shown in monitoring, health history, and traffic tables.</small></label>
                   <label><span>Origin type</span><select id="originType" class="select" form="originValidationForm"><option value="proxy">Reverse proxy (HTTP/HTTPS)</option><option value="static">Static files (served from disk)</option></select><small class="muted">Static files are served directly by BurrowGate from a folder.</small></label>
                   <label class="site-origin-field" id="originUrlGroup"><span>Origin URL</span><input id="originUrl" class="input" form="originValidationForm" type="url" placeholder="http://10.0.0.21:3000"><small class="muted">Base HTTP or HTTPS address for this backend server.</small></label>
+                  <label class="site-origin-field" id="originTunnelGroup"><span>Tunnel</span><select id="originTunnel" class="select" form="originValidationForm"><option value="">No tunnel, connect directly</option></select><small class="muted">Send this origin's traffic through an agent in another network. The origin URL is then looked up and reached from the agent's side.</small></label>
+                  <label class="hidden" id="originTunnelFromHomeGroup"><span>Speed limit from home (Mbit/s)</span><input id="originTunnelFromHome" class="input" form="originValidationForm" type="number" min="0" max="100000" step="0.1" placeholder="No limit"><small class="muted">Caps responses and downloads leaving the agent's network, which is the upload side of a home line. Leave blank for no limit.</small></label>
+                  <label class="hidden" id="originTunnelToHomeGroup"><span>Speed limit towards home (Mbit/s)</span><input id="originTunnelToHome" class="input" form="originValidationForm" type="number" min="0" max="100000" step="0.1" placeholder="No limit"><small class="muted">Caps requests and uploads sent to the agent's network. Leave blank for no limit.</small></label>
                   <label class="site-origin-field hidden" id="originStaticRootGroup"><span>Static folder</span><div class="secret-row"><input id="originStaticRoot" class="input" form="originValidationForm" placeholder="Use Browse to choose a folder" readonly><button id="browseOriginStaticRoot" class="button secondary" type="button">Browse</button></div><small class="muted">Folder to serve, picked from BurrowGate's static-sites directory.</small></label>
                   <label class="hidden" id="originStaticIndexGroup"><span>Index file</span><input id="originStaticIndexFile" class="input" form="originValidationForm" maxlength="255" placeholder="index.html"><small class="muted">Served for a directory request, and for any unmatched path when SPA fallback is on.</small></label>
                   <label class="check-row hidden" id="originStaticSpaFallbackGroup"><input id="originStaticSpaFallback" form="originValidationForm" type="checkbox"><span><strong>SPA fallback</strong><small class="muted">Serve the index file for any unmatched path.</small></span></label>
@@ -1007,6 +1027,34 @@ ${usersModalMarkup()}
       <article class="card account-webauthn-card">
         <div class="pad"><h2>Security keys</h2><p class="muted">Register a hardware security key (e.g. a YubiKey) as an alternative to authenticator-app codes.</p><ul id="webauthnCredentialList" class="settings-list"></ul><button id="webauthnRegisterButton" class="button secondary" type="button">Register a security key</button></div>
       </article>
+    </div>
+  </div>
+</div>
+
+<div id="modal-site-template" class="modal-overlay hidden" data-modal="site-template">
+  <div class="modal">
+    <div class="modal-header"><h2 id="siteTemplateTitle">Site template</h2><button class="button secondary icon-button modal-close" type="button" data-modal-close aria-label="Close">&times;</button></div>
+    <div class="modal-body site-template-dialog">
+      <section id="siteTemplateDownload" class="site-template-section">
+        <div><h3>Download</h3><p class="muted" data-help-inline>A template holds the settings, route policies and rules of this site, so that others can set up the same application. It leaves out the hostname, origin addresses, certificates, keys, secrets, access users and all traffic history.</p></div>
+        <div class="site-form-grid"><label class="site-origin-field"><span>Description</span><input id="siteTemplateDescription" class="input" maxlength="2000" placeholder="Optional note for the people who use the template"></label></div>
+        <label class="check-row" data-help-inline><input id="siteTemplateIpRules" type="checkbox"><span><strong>Include IP rules</strong><small class="muted">IP addresses can point to people and networks. Leave this off for a template you share.</small></span></label>
+        <div class="row site-form-actions"><button id="siteTemplateDownloadButton" class="button" type="button">Download template</button></div>
+        <div id="siteTemplateOmitted" class="notice muted hidden"></div>
+      </section>
+      <section class="site-template-section">
+        <div><h3 id="siteTemplateImportTitle">Apply a template</h3><p id="siteTemplateImportHelp" class="muted"></p></div>
+        <div class="site-form-grid"><label class="site-origin-field"><span>Template file</span><input id="siteTemplateFile" class="input" type="file" accept=".json,application/json"></label></div>
+        <div id="siteTemplateReview" class="site-template-review hidden"></div>
+        <div id="siteTemplateTarget" class="site-form-grid hidden">
+          <label><span>Site name</span><input id="siteTemplateName" class="input" maxlength="255" autocomplete="off"></label>
+          <label><span>Public host</span><input id="siteTemplateHost" class="input" maxlength="255" autocomplete="off" placeholder="app.example.com"></label>
+          <label class="site-origin-field"><span>Origin URL</span><input id="siteTemplateOrigin" class="input" autocomplete="off" placeholder="http://127.0.0.1:8080"><small class="muted">Where the application runs. A static folder, more origins or a tunnel can be set in the site editor afterwards.</small></label>
+        </div>
+        <div id="siteTemplateKeys" class="site-form-grid hidden"></div>
+        <label id="siteTemplateReplaceRow" class="check-row hidden" data-help-inline><input id="siteTemplateReplace" type="checkbox"><span><strong>Remove what the template does not list</strong><small class="muted">Deletes route policies that are not in the file, and permanent rules of a kind the file lists. Temporary and automatic rules always stay.</small></span></label>
+        <div class="row site-form-actions"><button id="siteTemplateApply" class="button" type="button" disabled>Apply template</button></div>
+      </section>
     </div>
   </div>
 </div>

@@ -36,6 +36,7 @@ function size(config: Record<string, unknown>): string | undefined {
 
 export const turnstileProvider: ChallengeProvider = {
 	name: "turnstile",
+	privateConfigKeys: ["siteKey", "secretKey"],
 	clientScript: "/_burrowgate/static/challenges/turnstile.js",
 	title: "Confirm you are human",
 	description: "This website asks visitors to complete a Cloudflare Turnstile challenge before continuing.",

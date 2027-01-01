@@ -35,6 +35,9 @@ export const streamSchemas: Record<string, JsonSchema> = {
 			incomingPort: { type: "integer", minimum: 1, maximum: 65_535 },
 			forwardHost: { type: "string", maxLength: 255, description: "Hostname or IP address, without a scheme, port, or path." },
 			forwardPort: { type: "integer", minimum: 1, maximum: 65_535 },
+			tunnelId: { type: ["string", "null"], description: "The tunnel this stream is reached through, or null when BurrowGate connects to it directly." },
+			tunnelToHomeMbps: { type: "number", description: "Speed limit towards the tunnel agent's network in Mbit/s. 0 means no limit." },
+			tunnelFromHomeMbps: { type: "number", description: "Speed limit from the tunnel agent's network in Mbit/s. 0 means no limit." },
 			tcpEnabled: { type: "boolean" },
 			udpEnabled: { type: "boolean", description: "At least one of tcpEnabled/udpEnabled is always true." },
 			proxyProtocol: { type: "string", enum: ["disabled", "v1", "v2"], description: "v1 is only available when TCP is enabled; use v2 for UDP." },
@@ -100,6 +103,24 @@ export const streamSchemas: Record<string, JsonSchema> = {
 			},
 			forwardHost: { type: "string", maxLength: 255 },
 			forwardPort: { type: "integer", minimum: 1, maximum: 65_535 },
+			tunnelId: {
+				type: ["string", "null"],
+				description: "Reach this stream through a tunnel. Only administrators may set or change it. Null connects directly.",
+			},
+			tunnelToHomeMbps: {
+				type: "number",
+				minimum: 0,
+				maximum: 100_000,
+				default: 0,
+				description: "Speed limit towards the tunnel agent's network in Mbit/s, from 0.1 up. 0 means no limit.",
+			},
+			tunnelFromHomeMbps: {
+				type: "number",
+				minimum: 0,
+				maximum: 100_000,
+				default: 0,
+				description: "Speed limit from the tunnel agent's network in Mbit/s, from 0.1 up. 0 means no limit.",
+			},
 			tcpEnabled: { type: "boolean", default: true },
 			udpEnabled: { type: "boolean", default: false },
 			proxyProtocol: { type: "string", enum: ["disabled", "v1", "v2"], default: "disabled" },
@@ -260,19 +281,21 @@ export const streamSchemas: Record<string, JsonSchema> = {
 	StreamBandwidthPolicy: {
 		type: "object",
 		description:
-			"Per-protocol bandwidth-limit auto-ban policy for a stream. This is NOT embedded in the Stream response; it's only exposed via GET/PUT .../streams/bandwidth-limit-policy.",
-		required: ["tcp", "udp"],
+			"Per-protocol bandwidth-limit auto-ban policy for a stream, plus its speed limits. This is NOT embedded in the Stream response; it's only exposed via GET/PUT .../streams/bandwidth-limit-policy.",
+		required: ["tcp", "udp", "speedLimit"],
 		properties: {
 			tcp: { $ref: "#/components/schemas/SiteBandwidthLimitPolicy" },
 			udp: { $ref: "#/components/schemas/SiteBandwidthLimitPolicy" },
+			speedLimit: { $ref: "#/components/schemas/SiteSpeedLimitPolicy" },
 		},
 	},
 	StreamBandwidthPolicyInput: {
 		type: "object",
-		description: "Partial update; omitted fields (including omitted tcp/udp sub-fields) keep their current value.",
+		description: "Partial update; omitted fields (including omitted tcp/udp/speedLimit sub-fields) keep their current value.",
 		properties: {
 			tcp: { $ref: "#/components/schemas/SiteBandwidthLimitPolicy" },
 			udp: { $ref: "#/components/schemas/SiteBandwidthLimitPolicy" },
+			speedLimit: { $ref: "#/components/schemas/SiteSpeedLimitPolicy" },
 		},
 	},
 

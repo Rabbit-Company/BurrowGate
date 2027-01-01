@@ -5,12 +5,27 @@ import { refreshDashboard } from "./navigation.js";
 import { renderStreamPendingChangeBanner } from "./streams.js";
 import { confirmAction } from "../ui/confirm.js";
 import { store } from "./store.js";
+import { fillTunnelSelect, knownTunnels, tunnelRateFromInput, tunnelRateValue } from "../ui/tunnel-options.js";
 
 export function renderCertificateOptions() {
 	const select = byId("streamCertificate");
 	const selected = select.value;
 	select.innerHTML = `<option value="">None / TLS passthrough</option>${store.certificates.map((certificate) => `<option value="${escapeHtml(certificate.id)}">${escapeHtml(certificate.primaryDomain)} | ${escapeHtml(certificate.siteName)} | expires ${escapeHtml(formatDate(certificate.expiresAt))}</option>`).join("")}`;
 	if (store.certificates.some((certificate) => certificate.id === selected)) select.value = selected;
+}
+
+function updateTunnelControls() {
+	const tunnelled = Boolean(byId("streamTunnel").value);
+	byId("streamTunnelGroup").classList.toggle("hidden", knownTunnels().length === 0 && !tunnelled);
+	byId("streamTunnelFromHomeGroup").classList.toggle("hidden", !tunnelled);
+	byId("streamTunnelToHomeGroup").classList.toggle("hidden", !tunnelled);
+}
+
+function showTunnel(stream) {
+	byId("streamTunnelFromHome").value = tunnelRateValue(stream?.tunnelFromHomeMbps);
+	byId("streamTunnelToHome").value = tunnelRateValue(stream?.tunnelToHomeMbps);
+	updateTunnelControls();
+	void fillTunnelSelect(byId("streamTunnel"), stream?.tunnelId ?? "").then(updateTunnelControls);
 }
 
 function updateProtocolControls() {
@@ -56,6 +71,7 @@ export function resetForm() {
 	byId("streamRateLimitRefillRate").value = "10";
 	byId("streamRateLimitRefillInterval").value = "1000";
 	byId("streamUdpAmplificationMaxRatio").value = "0";
+	showTunnel(null);
 	renderStreamPendingChangeBanner(null);
 	updateProtocolControls();
 }
@@ -85,6 +101,7 @@ export function editStream(id) {
 	byId("streamIncomingProxyProtocol").checked = stream.incomingProxyProtocol === true;
 	byId("streamTrustedProxyCidrs").value = (stream.trustedProxyCidrs ?? []).join("\n");
 	byId("streamCertificate").value = stream.certificateId || "";
+	showTunnel(stream);
 	byId("streamFormTitle").textContent = `Edit ${stream.name}`;
 	byId("saveStream").textContent = "Save";
 	byId("cancelStreamEdit").classList.remove("hidden");
@@ -100,6 +117,9 @@ async function saveStream(event) {
 		incomingPort: Number(byId("incomingPort").value),
 		forwardHost: byId("forwardHost").value.trim(),
 		forwardPort: Number(byId("forwardPort").value),
+		tunnelId: byId("streamTunnel").value || null,
+		tunnelFromHomeMbps: tunnelRateFromInput(byId("streamTunnelFromHome")),
+		tunnelToHomeMbps: tunnelRateFromInput(byId("streamTunnelToHome")),
 		tcpEnabled: byId("streamTcp").checked,
 		udpEnabled: byId("streamUdp").checked,
 		proxyProtocol: byId("streamProxyProtocol").value,
@@ -159,6 +179,8 @@ export function bindStreamFormActions() {
 	byId("streamIncomingProxyProtocol").addEventListener("change", updateProtocolControls);
 	for (const id of ["streamTcp", "streamUdp", "incomingPort"]) byId(id).addEventListener("input", updateProtocolControls);
 	for (const id of ["streamRateLimitEnabled", "streamRateLimitAlgorithm"]) byId(id).addEventListener("change", updateProtocolControls);
+	byId("streamTunnel").addEventListener("change", updateTunnelControls);
+	showTunnel(null);
 	byId("streamForm").addEventListener("submit", saveStream);
 	byId("newStream").addEventListener("click", resetForm);
 	byId("resetStreamForm").addEventListener("click", resetForm);

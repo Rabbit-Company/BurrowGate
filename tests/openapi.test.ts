@@ -9,6 +9,8 @@ import { registerClusterAdminRoutes } from "../src/routes/cluster-admin-routes.t
 import { registerLogAdminRoutes } from "../src/routes/log-admin-routes.ts";
 import { registerHostAdminRoutes } from "../src/routes/host-admin-routes.ts";
 import { registerSiteMigrationAdminRoutes } from "../src/routes/site-migration-admin-routes.ts";
+import { registerSiteTemplateAdminRoutes } from "../src/routes/site-template-admin-routes.ts";
+import { registerTunnelAdminRoutes } from "../src/routes/tunnel-admin-routes.ts";
 import { createAdminUser } from "../src/services/admin-user-service.ts";
 import { createAdminSession } from "../src/services/session-service.ts";
 import { buildOpenApiDocument } from "../src/services/openapi-service.ts";
@@ -24,6 +26,8 @@ registerClusterAdminRoutes(app);
 registerLogAdminRoutes(app);
 registerHostAdminRoutes(app);
 registerSiteMigrationAdminRoutes(app);
+registerSiteTemplateAdminRoutes(app);
+registerTunnelAdminRoutes(app);
 const BASE = "http://admin.test/_burrowgate/api";
 
 function collectRefs(node: unknown, refs: Set<string>): void {

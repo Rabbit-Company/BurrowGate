@@ -105,7 +105,8 @@
 						<p>
 							This is a capability comparison, not a performance or security benchmark. It compares free/community distributions and their standard first-party
 							modules. Paid editions and third-party extensions are called out rather than counted as built in. Features vary by version and packaging. This
-							comparison was reviewed against upstream documentation in September 2026.
+							comparison was reviewed against upstream documentation in September 2026. The rows for site configuration export, speed limits and tunnels were
+							added in January 2027.
 						</p>
 
 						<div class="comparison-products">
@@ -179,12 +180,23 @@
 									</tr>
 									<tr>
 										<th scope="row">Config as code / GitOps</th>
-										<td class="burrowgate-col">❌ Dashboard/database state</td>
+										<td class="burrowgate-col">⚠️ Site templates as JSON files applied through the API, live state stays in the database</td>
 										<td>✅</td>
 										<td>❌ Dashboard/database state</td>
 										<td>✅</td>
 										<td>✅</td>
 										<td>✅</td>
+									</tr>
+									<tr>
+										<th scope="row">Site configuration export and import</th>
+										<td class="burrowgate-col">
+											✅ Shareable JSON templates without hostnames, keys or secrets, and encrypted full exports with certificates and traffic history
+										</td>
+										<td>✅ Files and labels</td>
+										<td>⚠️ API scripts or a copy of the data volume</td>
+										<td>✅ Caddyfile or JSON</td>
+										<td>✅ Text files</td>
+										<td>✅ Text files</td>
 									</tr>
 									<tr>
 										<th scope="row">Docker/Kubernetes service discovery</th>
@@ -227,8 +239,11 @@
 						</div>
 						<p>
 							BurrowGate and Nginx Proxy Manager prioritize point-and-click administration. BurrowGate's database-backed state is not declarative GitOps, but it
-							is fully automatable because every admin JSON endpoint is available to permission-scoped full-access tokens. Traefik, Caddy, Nginx, and Apache are
-							better fits when version-controlled declarative configuration is a requirement. Traefik specializes in routes that follow a changing container or
+							is fully automatable because every admin JSON endpoint is available to permission-scoped full-access tokens. A
+							<a href="https://github.com/Rabbit-Company/BurrowGate/blob/main/docs/SITE_TEMPLATES.md" target="_blank" rel="noopener">site template</a>
+							narrows the gap. It is a JSON file with the settings, route policies and rules of one site that can be kept in a repository and applied again
+							through the dashboard or the API, while hostnames, origins and certificates stay in the database. Traefik, Caddy, Nginx, and Apache are better
+							fits when version-controlled declarative configuration is a requirement. Traefik specializes in routes that follow a changing container or
 							Kubernetes fleet. See the
 							<a href="https://github.com/Rabbit-Company/BurrowGate/blob/main/docs/API_TOKENS.md" target="_blank" rel="noopener">API tokens and OpenAPI guide</a
 							>.
@@ -449,12 +464,33 @@
 										<td>✅ <code>proxy_cache</code></td>
 										<td>✅ <code>mod_cache</code></td>
 									</tr>
+									<tr>
+										<th scope="row">Transfer speed limits</th>
+										<td class="burrowgate-col">✅ Per visitor IP and per site in total, downloads and uploads, on sites, routes and streams</td>
+										<td>⚠️ Third-party plugin (built-in limiter counts requests)</td>
+										<td>⚠️ Custom nginx configuration</td>
+										<td>⚠️ Third-party module</td>
+										<td>✅ <code>limit_rate</code> per request for HTTP downloads, upload and download rates per connection for streams</td>
+										<td>✅ <code>mod_ratelimit</code>, downloads per response</td>
+									</tr>
+									<tr>
+										<th scope="row">Built-in tunnel to origins behind NAT</th>
+										<td class="burrowgate-col">✅ Outbound agent for sites, WebSockets, TCP and UDP with TLS 1.3, speed limits and a speed test</td>
+										<td>⚠️ External VPN or tunnel tool</td>
+										<td>⚠️ External VPN or tunnel tool</td>
+										<td>⚠️ External VPN or tunnel tool</td>
+										<td>⚠️ External VPN or tunnel tool</td>
+										<td>⚠️ External VPN or tunnel tool</td>
+									</tr>
 								</tbody>
 							</table>
 						</div>
 						<p>
 							Caddy, Nginx, and Apache offer deeper general-purpose web-server configuration. BurrowGate exposes a narrower set of static serving, caching,
-							origin health, failover, and unusually broad TCP/UDP protection and telemetry controls through its dashboard.
+							origin health, failover, and unusually broad TCP/UDP protection and telemetry controls through its dashboard. Speed limits count per visitor IP
+							address across all of its connections, where Nginx and Apache limit each request or connection on its own. A
+							<a href="https://github.com/Rabbit-Company/BurrowGate/blob/main/docs/TUNNELS.md" target="_blank" rel="noopener">tunnel</a>
+							reaches origins in a network without an open port, which the other tools leave to a VPN or a separate tunnel program.
 							<a class="link-accent" href="https://github.com/Rabbit-Company/BurrowGate/blob/main/docs/STREAMS.md" target="_blank" rel="noopener"
 								>See how Streams work</a
 							>.

@@ -6,7 +6,7 @@
 		<title>Features - BurrowGate</title>
 		<meta
 			name="description"
-			content="Every BurrowGate capability: reverse proxy & TLS, bot protection, network & access policies, rate limiting, load balancing, caching, TCP/UDP streams, monitoring, API automation, and more."
+			content="Every BurrowGate capability: reverse proxy & TLS, bot protection, network & access policies, rate limiting, load balancing, caching, TCP/UDP streams, tunnels, speed limits, site templates, monitoring, API automation, and more."
 		/>
 		<link rel="canonical" href="https://burrowgate.org/features" />
 
@@ -15,7 +15,7 @@
 		<meta property="og:title" content="Features - BurrowGate" />
 		<meta
 			property="og:description"
-			content="Every BurrowGate capability: reverse proxy & TLS, bot protection, network & access policies, rate limiting, load balancing, caching, TCP/UDP streams, monitoring, and API automation."
+			content="Every BurrowGate capability: reverse proxy & TLS, bot protection, network & access policies, rate limiting, load balancing, caching, TCP/UDP streams, tunnels, speed limits, site templates, monitoring, and API automation."
 		/>
 		<meta property="og:url" content="https://burrowgate.org/features" />
 		<meta property="og:image" content="https://burrowgate.org/assets/og-image.png?v=2" />
@@ -230,6 +230,7 @@
 								<li>Request body, request-target, and combined header byte limits</li>
 								<li>Violations rejected with <code>413</code>, <code>414</code>, or <code>431</code> and logged as events</li>
 								<li>Per-site/per-route bandwidth-threshold auto-bans, independent of request-count limits</li>
+								<li>Download and upload speed limits per visitor and per site in total, with route overrides</li>
 							</ul>
 						</div>
 
@@ -349,7 +350,53 @@
 								<li>Per-stream monitoring retention and bandwidth grouped by IP and port</li>
 								<li>Optional per-stream TCP origin health checks with a connect-latency graph and webhook notifications</li>
 								<li>Per-stream TCP/UDP bandwidth-threshold auto-bans, applied live without restarting the listener</li>
+								<li>Per-stream speed limits per visitor and in total that slow TCP and drop excess UDP</li>
 								<li>Port, forward target, certificate, and incoming or outgoing PROXY protocol changes can be scheduled along with TCP and UDP toggles</li>
+							</ul>
+						</div>
+
+						<div class="feature-card">
+							<div class="feature-icon">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M3 20h18" />
+									<path d="M5 20v-8a7 7 0 0 1 14 0v8" />
+									<path d="M9 20v-7a3 3 0 0 1 6 0v7" />
+								</svg>
+							</div>
+							<h3>Tunnels</h3>
+							<p>Publish services from a network that accepts no incoming connections.</p>
+							<ul>
+								<li>An agent at home dials out to BurrowGate, so the router needs no open port and the home address stays private</li>
+								<li>Sites, WebSockets, TCP streams and UDP streams all travel through the same tunnel</li>
+								<li>Always encrypted with TLS 1.3 and a post-quantum key exchange, using AES-GCM or ChaCha20-Poly1305</li>
+								<li>UDP stays UDP with AES-256-GCM per packet, and falls back to TCP when UDP is blocked</li>
+								<li>Speed limits in each direction per tunnel, origin and stream, so one site cannot fill a slow home line</li>
+								<li>A built-in speed test measures both directions, round trip time and UDP packet loss</li>
+								<li>Live speed, traffic per site and stream, round trip time and packet loss history</li>
+								<li>The agent can be limited to a list of addresses it may reach</li>
+							</ul>
+						</div>
+
+						<div class="feature-card">
+							<div class="feature-icon">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+									<path d="M14 3v5h5" />
+									<path d="M12 12v6" />
+									<path d="M9 15l3 3 3-3" />
+								</svg>
+							</div>
+							<h3>Site templates &amp; exports</h3>
+							<p>Share how a site is set up, or take a whole site with you.</p>
+							<ul>
+								<li>Download the settings, route policies and rules of a site as a JSON template</li>
+								<li>A template holds no hostname, origin address, certificate, key, secret or traffic history</li>
+								<li>Create a new site from a template, or apply it to a site you already run</li>
+								<li>A summary points out every setting that would weaken protection before anything changes</li>
+								<li>Captcha keys and passwords never travel in a template, and each installation enters its own</li>
+								<li>Export whole sites with certificates, secrets and optional traffic history to a file encrypted with a passphrase</li>
+								<li>An export file goes through the same review and second factor confirmation as a migration</li>
+								<li>Move sites directly between two instances, encrypted for the receiver and confirmed with a second factor on both sides</li>
 							</ul>
 						</div>
 

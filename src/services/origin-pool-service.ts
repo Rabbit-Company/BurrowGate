@@ -6,7 +6,10 @@ import { repository } from "../db/repository.ts";
 import type { OriginType, SiteOriginRecord, SiteRecord } from "../types.ts";
 import { randomId } from "../utils/crypto.ts";
 import { encryptSecret } from "./secret-encryption-service.ts";
+import { tunnelRateMbps, tunnelService } from "./tunnel-service.ts";
 import { generateClientCertificate, generateOriginCertificate, validateCaBundle, validateClientCertificatePair } from "./origin-mtls-service.ts";
+
+const NO_TUNNEL = { tunnel_id: null, tunnel_to_home_bps: 0, tunnel_from_home_bps: 0 };
 
 export interface OriginInput {
 	name?: unknown;
@@ -24,6 +27,9 @@ export interface OriginInput {
 	mtlsCertificatePem?: unknown;
 	mtlsPrivateKeyPem?: unknown;
 	mtlsCaPem?: unknown;
+	tunnelId?: unknown;
+	tunnelToHomeMbps?: unknown;
+	tunnelFromHomeMbps?: unknown;
 }
 
 function booleanValue(value: unknown, fallback: boolean, label: string): boolean {
@@ -207,6 +213,9 @@ export function originView(origin: SiteOriginRecord) {
 			configured: Boolean(origin.mtls_certificate_pem && origin.mtls_encrypted_private_key),
 			caConfigured: Boolean(origin.mtls_ca_pem),
 		},
+		tunnelId: origin.tunnel_id ?? null,
+		tunnelToHomeMbps: tunnelRateMbps(origin.tunnel_to_home_bps),
+		tunnelFromHomeMbps: tunnelRateMbps(origin.tunnel_from_home_bps),
 		createdAt: Number(origin.created_at),
 		updatedAt: Number(origin.updated_at),
 	};
@@ -285,6 +294,7 @@ export async function createOrigin(siteId: string, input: OriginInput): Promise<
 		health_check_path: healthPath(input.healthCheckPath, null),
 		is_primary: 0,
 		...mtls,
+		...(typeFields.origin_type === "static" ? NO_TUNNEL : await tunnelService.resolveAssignment(input)),
 		created_at: now,
 		updated_at: now,
 	};
@@ -312,6 +322,7 @@ export async function updateOrigin(siteId: string, id: string, input: OriginInpu
 		weight: integerValue(input.weight, Number(existing.weight), "Origin weight", 1, 1_000),
 		health_check_path: healthPath(input.healthCheckPath, existing.health_check_path),
 		...mtls,
+		...(typeFields.origin_type === "static" ? NO_TUNNEL : await tunnelService.resolveAssignment(input, existing)),
 		updated_at: Date.now(),
 	};
 	await repository.updateOrigin(updated);

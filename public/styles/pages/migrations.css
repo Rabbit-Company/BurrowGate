@@ -14,3 +14,27 @@
 .migration-offer ul {
 	margin: 0.4rem 0;
 }
+
+.migration-form {
+	display: grid;
+	gap: 18px;
+}
+
+.migration-form > .site-form-grid,
+.migration-form > .site-form-actions {
+	margin-top: 0;
+}
+
+.migration-form > p {
+	margin: 0;
+}
+
+.migration-field {
+	display: grid;
+	gap: 7px;
+}
+
+.migration-field > span {
+	color: var(--muted);
+	font-size: 12px;
+}

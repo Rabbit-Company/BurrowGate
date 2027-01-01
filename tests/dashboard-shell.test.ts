@@ -12,6 +12,7 @@ import { logPage } from "../src/ui/log-page.ts";
 import { notificationsPage } from "../src/ui/notifications-page.ts";
 import { siteMigrationsPage } from "../src/ui/site-migrations-page.ts";
 import { streamsAdminPage } from "../src/ui/streams-admin-page.ts";
+import { tunnelsPage } from "../src/ui/tunnels-page.ts";
 
 const PAGES: Array<{ name: string; href: string; render: () => string }> = [
 	{ name: "Web Proxy", href: "/_burrowgate/admin", render: adminPage },
@@ -20,6 +21,7 @@ const PAGES: Array<{ name: string; href: string; render: () => string }> = [
 	{ name: "CrowdSec", href: "/_burrowgate/admin/crowdsec", render: crowdSecPage },
 	{ name: "Host", href: "/_burrowgate/admin/host", render: hostPage },
 	{ name: "DNS Providers", href: "/_burrowgate/admin/dns-providers", render: dnsProvidersPage },
+	{ name: "Tunnels", href: "/_burrowgate/admin/tunnels", render: tunnelsPage },
 	{ name: "Cluster", href: "/_burrowgate/admin/cluster", render: clusterPage },
 	{ name: "Migrations", href: "/_burrowgate/admin/migrations", render: siteMigrationsPage },
 	{ name: "Logs", href: "/_burrowgate/admin/logs", render: logPage },

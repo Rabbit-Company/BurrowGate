@@ -28,6 +28,7 @@ export const STYLESHEETS = {
 		"pages/notifications",
 		"pages/firewall-sync",
 		"pages/crowdsec",
+		"pages/tunnels",
 		"pages/cluster",
 		"pages/migrations",
 	],

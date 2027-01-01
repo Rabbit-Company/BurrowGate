@@ -24,7 +24,8 @@ import { ClusterUnavailableError, watchClusterUnavailable } from "./cluster/gate
 import { loadClusterIdentity, startLegacyClusterMigration } from "./cluster/legacy.ts";
 import { clusterRuntime } from "./cluster/runtime.ts";
 import { proxyRequest, RequestBodyTooLargeError, RequestInputRejectedError, type OriginAccessStatus } from "./services/proxy-service.ts";
-import { RequestBodyIncompleteError, RequestBodyTimeoutError } from "./services/transfer-timeout-service.ts";
+import { pacedResponseBody, RequestBodyIncompleteError, RequestBodyTimeoutError } from "./services/transfer-timeout-service.ts";
+import { speedLimitersFor } from "./services/speed-limit-service.ts";
 import { fullAccessTokenBoundaryResponse } from "./services/api-token-service.ts";
 import { serveStaticOrigin } from "./services/static-origin-service.ts";
 import { findAccessSession, userAgentHash } from "./services/session-service.ts";
@@ -55,9 +56,11 @@ import { registerNotificationAdminRoutes } from "./routes/notification-admin-rou
 import { registerFirewallSyncAdminRoutes } from "./routes/firewall-sync-admin-routes.ts";
 import { registerCrowdSecAdminRoutes } from "./routes/crowdsec-admin-routes.ts";
 import { registerDnsAdminRoutes } from "./routes/dns-admin-routes.ts";
+import { registerTunnelAdminRoutes } from "./routes/tunnel-admin-routes.ts";
 import { registerClusterAdminRoutes } from "./routes/cluster-admin-routes.ts";
 import { clusterUnavailableResponse } from "./routes/cluster-forward.ts";
 import { registerSiteMigrationAdminRoutes } from "./routes/site-migration-admin-routes.ts";
+import { registerSiteTemplateAdminRoutes } from "./routes/site-template-admin-routes.ts";
 import { registerHostAdminRoutes } from "./routes/host-admin-routes.ts";
 import { registerLogAdminRoutes } from "./routes/log-admin-routes.ts";
 import { firewallSyncService } from "./services/firewall-sync-service.ts";
@@ -104,6 +107,7 @@ import {
 	startNetworkPrivacyRefresh,
 } from "./services/network-privacy-service.ts";
 import { crowdSecService } from "./services/crowdsec-service.ts";
+import { tunnelService } from "./services/tunnel-service.ts";
 import { bufferBodyForAppSec, inspectWithAppSec, type AppSecResult } from "./services/crowdsec-appsec-service.ts";
 import { crowdSecEventDetail, crowdSecReason, evaluateCrowdSec, resolvedCrowdSecPolicy, type CrowdSecEventDetail } from "./services/crowdsec-policy-service.ts";
 
@@ -164,6 +168,7 @@ firewallSyncService.start();
 // keeps enforcing while the leader is unreachable.
 crowdSecService.onDecisionsChanged(() => streamProxyManager.enforceCrowdSecDecisions());
 await crowdSecService.start();
+await tunnelService.start().catch((error) => Logger.error("Tunnels: unable to start", { error }));
 updateCheckManager.start();
 startBandwidthMetrics();
 startBandwidthLimitCleanup();
@@ -272,8 +277,10 @@ registerNotificationAdminRoutes(app);
 registerFirewallSyncAdminRoutes(app);
 registerCrowdSecAdminRoutes(app);
 registerDnsAdminRoutes(app);
+registerTunnelAdminRoutes(app);
 registerClusterAdminRoutes(app);
 registerSiteMigrationAdminRoutes(app);
+registerSiteTemplateAdminRoutes(app);
 registerHostAdminRoutes(app);
 registerLogAdminRoutes(app);
 if (config.openMetrics.enabled) app.get(OPENMETRICS_PATH, (ctx) => openMetricsResponse(ctx.req));
@@ -756,6 +763,7 @@ async function gateway(ctx: any): Promise<Response> {
 			: accessStatus === "bypass"
 				? "proxied-unprotected"
 				: "proxied";
+	const speed = ipRule.action === "allow" && ipRule.source === "ip-rule" ? null : speedLimitersFor(route.http.speedLimit, ip);
 	const cacheLookup = staticAssetCache.lookup(request, site, route.policy, route.http.cache);
 	const cacheStatus = cacheLookup.outcome === "disabled" ? null : cacheLookup.outcome;
 	if (cacheLookup.outcome === "hit" && cacheLookup.response) {
@@ -777,7 +785,13 @@ async function gateway(ctx: any): Promise<Response> {
 				recordBandwidthLimitBytes(route.http.bandwidthLimit, site, ip, delta.clientSentBytes ?? 0);
 			},
 		);
-		let response = new Response(cachedBody, { status: cached.status, statusText: cached.statusText, headers: cached.headers });
+		const pacedCachedBody = pacedResponseBody(cachedBody, speed?.download, {
+			siteId: site.id,
+			siteName: site.name,
+			method: request.method,
+			path: new URL(request.url).pathname,
+		});
+		let response = new Response(pacedCachedBody, { status: cached.status, statusText: cached.statusText, headers: cached.headers });
 		if (accessUser && session && accessSettings.send_username_to_upstream === 1) {
 			response = appendSetCookies(response, await accessIdentitySetCookies(request, site, session, accessUser.username));
 		} else if (accessIdentityCookieNames.some((name) => request.headers.get("cookie")?.includes(`${name}=`))) {
@@ -833,7 +847,7 @@ async function gateway(ctx: any): Promise<Response> {
 		const proxySelectedOrigin = async () =>
 			selectedOrigin!.origin_type === "static"
 				? {
-						response: await serveStaticOrigin(request, site, selectedOrigin!, ip, eventBase.countryCode ?? null, route.http),
+						response: await serveStaticOrigin(request, site, selectedOrigin!, ip, eventBase.countryCode ?? null, route.http, speed),
 						capturedRequestBody: null,
 						capturedResponseBody: null,
 						originUsername: null,
@@ -850,6 +864,7 @@ async function gateway(ctx: any): Promise<Response> {
 						selectedOrigin!.origin_url,
 						route.http,
 						selectedOrigin,
+						speed,
 					);
 		let response: Response;
 		let capturedRequestBody: CapturedBody | null = null;

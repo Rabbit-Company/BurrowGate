@@ -10,6 +10,7 @@ import {
 	UploadDeadline,
 } from "../src/services/transfer-timeout-service.ts";
 import type { ResolvedHttpPolicy } from "../src/services/http-policy-service.ts";
+import { unlimitedSpeedLimitPolicy } from "../src/services/speed-limit-service.ts";
 import type { SiteRecord } from "../src/types.ts";
 
 const encoder = new TextEncoder();
@@ -142,6 +143,7 @@ describe("proxied responses outlive the listener timeout", () => {
 		protection: { mode: "disabled", rulesetId: "default", excludedRuleIds: [] },
 		banDurations: { low: 0, medium: 600, high: 3_600, critical: 86_400 },
 		bandwidthLimit: { enabled: false, maxBytes: 1, windowSeconds: 60, banSeconds: 0, scopeId: site.id },
+		speedLimit: unlimitedSpeedLimitPolicy(),
 		bodyCapture: { mode: "disabled", maxRequestBytes: 0, maxResponseBytes: 0, expiresAt: null, contentTypes: [] },
 		headerCapture: { mode: "disabled", redactAuthHeaders: true, redactedHeaders: [], expiresAt: null },
 		cors: { mode: "disabled", allowedOrigins: [], allowedMethods: [], allowedHeaders: [], exposedHeaders: [], allowCredentials: false, maxAgeSeconds: 0 },

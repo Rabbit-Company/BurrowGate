@@ -1,7 +1,7 @@
 import { ipExtract, type IpExtractionPreset } from "@rabbit-company/web-middleware/ip-extract";
 import { SUPPORTED_IP_EXTRACTION_PRESETS, config, supportedIpExtractionPreset, type RequestTransport } from "../config.ts";
 import { repository } from "../db/repository.ts";
-import type { AccessSessionRecord, SiteRecord } from "../types.ts";
+import type { AccessSessionRecord, SiteOriginRecord, SiteRecord } from "../types.ts";
 import { jsonResponse, normalizeHost, requestHost } from "../utils/http.ts";
 import { createFlow } from "./challenge-service.ts";
 import { siteHostname } from "./certificate-service.ts";
@@ -30,6 +30,8 @@ import type { ResolvedHttpPolicy } from "./http-policy-service.ts";
 import { originHealthManager } from "./origin-health-service.ts";
 import { loadBalancer } from "./load-balancer-service.ts";
 import type { ResolvedWebSocketPolicy } from "./websocket-policy-service.ts";
+import { tunnelService } from "./tunnel-service.ts";
+import { PacedQueue, speedLimitersFor, type SpeedLimiters } from "./speed-limit-service.ts";
 import {
 	inspectManagedRequest,
 	type ManagedProtectionMatch,
@@ -58,6 +60,8 @@ export interface WebSocketBridgeData {
 	idleTimer: ReturnType<typeof setTimeout> | null;
 	websocketPolicy: ResolvedWebSocketPolicy;
 	bandwidthLimit: ResolvedHttpPolicy["bandwidthLimit"];
+	downstreamPace?: PacedQueue<ProxiedWebSocketMessage> | null;
+	upstreamPace?: PacedQueue<ProxiedWebSocketMessage> | null;
 }
 
 export interface WebSocketUpgradeServer {
@@ -124,7 +128,7 @@ function headersObject(headers: Headers): Record<string, string> {
 }
 
 interface BunWebSocketConstructor {
-	new (url: string, options: { headers: Record<string, string> }): WebSocket;
+	new (url: string, options: { headers: Record<string, string>; proxy?: string }): WebSocket;
 }
 
 class WebSocketOriginConnectionError extends Error {
@@ -178,6 +182,8 @@ function closeBridge(bridge: WebSocketBridgeData, code: number, reason: string, 
 		clearTimeout(bridge.idleTimer);
 		bridge.idleTimer = null;
 	}
+	bridge.downstreamPace?.close();
+	bridge.upstreamPace?.close();
 	const safeReason = truncateCloseReason(reason);
 
 	if (initiator !== "upstream" && bridge.upstream.readyState < WebSocket.CLOSING) {
@@ -237,6 +243,47 @@ function forwardToDownstream(bridge: WebSocketBridgeData, message: ProxiedWebSoc
 	}
 }
 
+function queueToDownstream(bridge: WebSocketBridgeData, message: ProxiedWebSocketMessage): void {
+	if (bridge.closed) return;
+	if (bridge.downstreamPace) bridge.downstreamPace.push(message, messageByteLength(message));
+	else forwardToDownstream(bridge, message);
+}
+
+function forwardToUpstream(bridge: WebSocketBridgeData, message: ProxiedWebSocketMessage): void {
+	if (bridge.closed) return;
+	if (bridge.upstream.readyState !== WebSocket.OPEN) {
+		closeBridge(bridge, 1011, "WebSocket origin is unavailable", "proxy");
+		return;
+	}
+	const size = messageByteLength(message);
+	if (bridge.upstream.bufferedAmount + size > bridge.websocketPolicy.upstreamBufferBytes) {
+		closeBridge(bridge, 1013, "WebSocket origin is receiving data too slowly", "proxy");
+		return;
+	}
+	try {
+		bridge.upstream.send(message);
+		recordBandwidth({ siteId: bridge.siteId, ip: bridge.clientIp, countryCode: bridge.countryCode, protocol: "websocket" }, { upstreamSentBytes: size });
+	} catch {
+		closeBridge(bridge, 1011, "Unable to forward WebSocket message", "proxy");
+	}
+}
+
+export function attachWebSocketSpeedLimits(bridge: WebSocketBridgeData, speed: SpeedLimiters | null): void {
+	if (!speed) return;
+	const overflow = () => closeBridge(bridge, 1013, "WebSocket data arrived faster than the speed limit allows", "proxy");
+	if (speed.download.length > 0) {
+		bridge.downstreamPace = new PacedQueue(
+			speed.download,
+			config.websocket.backpressureLimitBytes,
+			(message) => forwardToDownstream(bridge, message),
+			overflow,
+		);
+	}
+	if (speed.upload.length > 0) {
+		bridge.upstreamPace = new PacedQueue(speed.upload, bridge.websocketPolicy.upstreamBufferBytes, (message) => forwardToUpstream(bridge, message), overflow);
+	}
+}
+
 function flushPreOpenQueue(bridge: WebSocketBridgeData): void {
 	if (bridge.closed || !bridge.downstream) return;
 	const queued = bridge.preOpenQueue;
@@ -277,11 +324,18 @@ export function offeredWebSocketProtocols(request: Request): string[] {
 		.filter(Boolean);
 }
 
-async function openUpstreamWebSocket(target: URL, headers: Headers, request: Request, connectTimeoutMs: number): Promise<WebSocket> {
+async function openUpstreamWebSocket(
+	target: URL,
+	headers: Headers,
+	request: Request,
+	connectTimeoutMs: number,
+	origin: SiteOriginRecord | null = null,
+): Promise<WebSocket> {
 	return await new Promise<WebSocket>((resolve, reject) => {
 		let settled = false;
 		const BunWebSocket = WebSocket as unknown as BunWebSocketConstructor;
-		const socket = new BunWebSocket(target.toString(), { headers: headersObject(headers) });
+		const proxy = tunnelService.webSocketProxy(origin);
+		const socket = new BunWebSocket(target.toString(), { headers: headersObject(headers), ...(proxy && { proxy }) });
 		socket.binaryType = "arraybuffer";
 
 		const finish = (error?: Error): void => {
@@ -342,7 +396,7 @@ function attachUpstreamBridgeEvents(bridge: WebSocketBridgeData): void {
 				{ siteId: bridge.siteId, ip: bridge.clientIp, countryCode: bridge.countryCode, protocol: "websocket" },
 				{ upstreamReceivedBytes: messageByteLength(value) },
 			);
-			forwardToDownstream(bridge, value);
+			queueToDownstream(bridge, value);
 			return;
 		}
 		if (ArrayBuffer.isView(value)) {
@@ -351,7 +405,7 @@ function attachUpstreamBridgeEvents(bridge: WebSocketBridgeData): void {
 				{ siteId: bridge.siteId, ip: bridge.clientIp, countryCode: bridge.countryCode, protocol: "websocket" },
 				{ upstreamReceivedBytes: message.byteLength },
 			);
-			forwardToDownstream(bridge, message);
+			queueToDownstream(bridge, message);
 			return;
 		}
 		if (value instanceof Blob) {
@@ -362,7 +416,7 @@ function attachUpstreamBridgeEvents(bridge: WebSocketBridgeData): void {
 						{ siteId: bridge.siteId, ip: bridge.clientIp, countryCode: bridge.countryCode, protocol: "websocket" },
 						{ upstreamReceivedBytes: buffer.byteLength },
 					);
-					forwardToDownstream(bridge, buffer);
+					queueToDownstream(bridge, buffer);
 				})
 				.catch(() => closeBridge(bridge, 1011, "Unable to read upstream WebSocket message", "proxy"));
 		}
@@ -714,7 +768,7 @@ export async function handleWebSocketUpgrade(
 		const headers = await headersFor(target);
 		let upstream: WebSocket;
 		try {
-			upstream = await openUpstreamWebSocket(target, headers, request, route.websocket.connectTimeoutMs);
+			upstream = await openUpstreamWebSocket(target, headers, request, route.websocket.connectTimeoutMs, selectedOrigin);
 			if (loadBalancer.clearPassiveFailure(selectedOrigin.id)) {
 				Logger.info("Origin recovered from a passive WebSocket connection failure", {
 					requestId: eventBase.requestId,
@@ -744,7 +798,7 @@ export async function handleWebSocketUpgrade(
 			}
 			selectedOrigin = replacement;
 			target = websocketUpstreamUrl(site, request, selectedOrigin.origin_url);
-			upstream = await openUpstreamWebSocket(target, await headersFor(target), request, route.websocket.connectTimeoutMs);
+			upstream = await openUpstreamWebSocket(target, await headersFor(target), request, route.websocket.connectTimeoutMs, selectedOrigin);
 			loadBalancer.clearPassiveFailure(selectedOrigin.id);
 			Logger.info("WebSocket origin failover succeeded", {
 				requestId: eventBase.requestId,
@@ -789,6 +843,7 @@ export async function handleWebSocketUpgrade(
 			websocketPolicy: route.websocket,
 			bandwidthLimit: route.http.bandwidthLimit,
 		};
+		attachWebSocketSpeedLimits(bridge, ipRule.action === "allow" && ipRule.source === "ip-rule" ? null : speedLimitersFor(route.http.speedLimit, ip));
 		attachUpstreamBridgeEvents(bridge);
 
 		const upgradeHeaders = new Headers(rateLimit.headers);
@@ -913,16 +968,8 @@ export const websocketProxyHandler: Bun.WebSocketHandler<WebSocketBridgeData> = 
 		touchBridgeActivity(bridge);
 		recordBandwidth({ siteId: bridge.siteId, ip: bridge.clientIp, countryCode: bridge.countryCode, protocol: "websocket" }, { clientReceivedBytes: size });
 		recordBandwidthLimitBytes(bridge.bandwidthLimit, bridge.site, bridge.clientIp, size);
-		if (bridge.upstream.bufferedAmount + size > bridge.websocketPolicy.upstreamBufferBytes) {
-			closeBridge(bridge, 1013, "WebSocket origin is receiving data too slowly", "proxy");
-			return;
-		}
-		try {
-			bridge.upstream.send(message);
-			recordBandwidth({ siteId: bridge.siteId, ip: bridge.clientIp, countryCode: bridge.countryCode, protocol: "websocket" }, { upstreamSentBytes: size });
-		} catch {
-			closeBridge(bridge, 1011, "Unable to forward WebSocket message", "proxy");
-		}
+		if (bridge.upstreamPace) bridge.upstreamPace.push(typeof message === "string" ? message : new Uint8Array(message), size);
+		else forwardToUpstream(bridge, message);
 	},
 
 	close(ws, code, reason) {

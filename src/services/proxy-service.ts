@@ -24,6 +24,9 @@ import { currentConnectionControl, type ConnectionControl } from "./connection-c
 import { guardResponseBody, readBodyWithinDeadline, RequestBodyTimeoutError, UploadDeadline } from "./transfer-timeout-service.ts";
 import { outboundFetchProtocolOption } from "./site-service.ts";
 import { originMtlsFetchOptions } from "./origin-mtls-service.ts";
+import { tunnelService } from "./tunnel-service.ts";
+import { paceDelay, paceSliceBytes, paceWait, type SpeedLimiters } from "./speed-limit-service.ts";
+import type { RateLimiter } from "../tunnel/throttle.ts";
 import { rememberOriginResponse } from "./static-cache-service.ts";
 import { ORIGIN_USER_HEADER, ORIGIN_USER_SIGNATURE_HEADER, verifiedOriginUser } from "./origin-user-service.ts";
 
@@ -217,6 +220,7 @@ async function upstreamRequestBody(
 	inspector: FormBodyInspector | null,
 	control: ConnectionControl | null,
 	onUploaded: () => void,
+	uploadLimiters: readonly RateLimiter[] = [],
 ): Promise<UpstreamRequestBody> {
 	const limitState: UpstreamRequestBody["limitState"] = { exceeded: false, rejection: null, timedOut: false, stop: () => {} };
 	if (["GET", "HEAD"].includes(request.method) || !request.body) {
@@ -242,6 +246,8 @@ async function upstreamRequestBody(
 			throw new RequestInputRejectedError(violation);
 		}
 		headers.set("content-length", String(body.byteLength));
+		const wait = paceDelay(uploadLimiters, body.byteLength);
+		if (wait > 0) await paceWait(wait);
 		onUploaded();
 		return {
 			body,
@@ -263,7 +269,7 @@ async function upstreamRequestBody(
 					controller.error(new RequestBodyTimeoutError());
 				});
 			},
-			transform(chunk, controller) {
+			async transform(chunk, controller) {
 				deadline?.received(chunk.byteLength);
 				receivedBytes += chunk.byteLength;
 				recordBandwidth(bandwidth, { clientReceivedBytes: chunk.byteLength });
@@ -280,8 +286,22 @@ async function upstreamRequestBody(
 					controller.error(limitState.rejection);
 					return;
 				}
-				recordBandwidth(bandwidth, { upstreamSentBytes: chunk.byteLength });
-				controller.enqueue(chunk);
+				if (uploadLimiters.length === 0) {
+					recordBandwidth(bandwidth, { upstreamSentBytes: chunk.byteLength });
+					controller.enqueue(chunk);
+					return;
+				}
+				const sliceBytes = paceSliceBytes(uploadLimiters);
+				for (let offset = 0; offset < chunk.byteLength; offset += sliceBytes) {
+					const slice = chunk.subarray(offset, offset + sliceBytes);
+					recordBandwidth(bandwidth, { upstreamSentBytes: slice.byteLength });
+					controller.enqueue(slice);
+					const wait = paceDelay(uploadLimiters, slice.byteLength);
+					if (wait <= 0) continue;
+					deadline?.pause();
+					await paceWait(wait);
+					deadline?.resume();
+				}
 			},
 			flush() {
 				deadline?.stop();
@@ -310,6 +330,7 @@ export async function proxyRequest(
 	originUrl: string = site.origin_url,
 	httpPolicy: ResolvedHttpPolicy = resolveHttpPolicy(site),
 	originRecord: SiteOriginRecord | null = null,
+	speed: SpeedLimiters | null = null,
 ): Promise<{
 	response: Response;
 	capturedRequestBody: CapturedBody | null;
@@ -375,6 +396,7 @@ export async function proxyRequest(
 		FormBodyInspector.forRequest(request, httpPolicy.limits, httpPolicy.blockedMultipartFields),
 		control,
 		startHeaderTimer,
+		speed?.upload,
 	);
 
 	let response: Response;
@@ -392,7 +414,7 @@ export async function proxyRequest(
 			// Forwarding that combination makes browsers attempt a second decode and
 			// results in ERR_CONTENT_DECODING_FAILED.
 			decompress: false,
-			...outboundFetchProtocolOption(site),
+			...tunnelService.fetchOptions(originRecord, outboundFetchProtocolOption(site)),
 			...(await originMtlsFetchOptions(originRecord)),
 		});
 	} catch (error) {
@@ -434,6 +456,7 @@ export async function proxyRequest(
 				abortOrigin: (reason) => origin.abort(reason),
 				originIdleMs: config.originTimeoutMs,
 				describe: { siteId: site.id, siteName: site.name, method: request.method, path: incoming.pathname },
+				limiters: speed?.download,
 			})
 		: null;
 	const originUsername = await verifiedOriginUser(site, headers.get("x-burrowgate-signature"), response.headers);

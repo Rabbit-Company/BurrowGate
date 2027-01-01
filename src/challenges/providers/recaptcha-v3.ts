@@ -39,6 +39,7 @@ function scoreThreshold(config: Record<string, unknown>): number {
 
 export const recaptchaV3Provider: ChallengeProvider = {
 	name: "recaptcha-v3",
+	privateConfigKeys: ["siteKey", "secretKey"],
 	clientScript: "/_burrowgate/static/challenges/recaptcha-v3.js",
 	title: "Verifying your browser",
 	description: "This website uses reCAPTCHA to score visitor traffic before continuing.",

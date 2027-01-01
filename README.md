@@ -1,6 +1,6 @@
 # BurrowGate
 
-BurrowGate is a self-hosted reverse proxy and access gateway built with Bun. It protects websites and APIs from bots, scrapers, and malicious requests using route‑level policies, GeoIP network controls, browser challenges, rate limiting, managed request protection (WAF rules), header manipulation, request limits, WebSocket transport controls, static asset caching with purge support, TLS termination, and live traffic monitoring.
+BurrowGate is a self-hosted reverse proxy and access gateway built with Bun. It protects websites and APIs from bots, scrapers, and malicious requests using route‑level policies, GeoIP network controls, browser challenges, rate limiting, managed request protection (WAF rules), header manipulation, request limits, WebSocket transport controls, static asset caching with purge support, TLS termination, and live traffic monitoring. It also limits transfer speed per visitor, reaches origins in a home network through its own tunnel, and lets you share the setup of a site as a template.
 
 ![BurrowGate Dashboard](https://cdn.rabbit-company.com/burrowgate/screenshots/traffic.webp)
 
@@ -38,6 +38,7 @@ BurrowGate is a self-hosted reverse proxy and access gateway built with Bun. It 
 - Permission-scoped full-access API tokens for automating the dashboard API, with a live OpenAPI 3.2 document, plus separate read-only tokens for monitoring integrations
 - Paginated traffic, session, route, rule, and site monitoring
 - Separate client-side and upstream bandwidth monitoring with per-site, per-IP, protocol, and country totals
+- Speed limits per visitor IP address and per site in total, for downloads and uploads, on sites, routes and TCP/UDP streams
 - Stream connection logs, live TCP/UDP peers, GeoIP and ASN enrichment, and bandwidth by IP and incoming port
 - Per-site traffic retention
 - Country-level GeoIP analytics with an interactive SVG world map, and a "Top ASNs" list by network provider
@@ -55,7 +56,10 @@ BurrowGate is a self-hosted reverse proxy and access gateway built with Bun. It 
 - Customizable HTML challenge pages, per challenge type as well as per site. Each provider ships its own tailored default with documented `data-*` hooks so controls (like Snake's arrow keys) can be restyled or remapped without forking the whole page. Snake/Slider/Trace's canvas colors and Slider's piece shape are editable too, every visitor-facing string is translatable per challenge, and a per-provider Content-Security-Policy editor lets a custom page load its own images/scripts/fonts
 - Prometheus and OpenTelemetry Collector export through an OpenMetrics endpoint
 - In-dashboard update notifications, checking GitHub Releases hourly for a newer stable version
+- [Tunnels](docs/TUNNELS.md) to origins in a network that accepts no incoming connections, such as a server at home. An agent in that network dials out to BurrowGate, so no port is opened there. Sites, WebSockets and TCP and UDP streams travel through it with TLS 1.3 and a post-quantum key exchange, with speed limits per tunnel, origin and stream, a built-in speed test and traffic and link monitoring
 - [Site migration](docs/SITE_MIGRATION.md) between BurrowGate instances: move sites with their certificates, rules, secrets and traffic history, encrypted end to end for the receiving instance, confirmed with a password and second factor on both sides, with a fingerprint to compare and nothing imported over existing sites
+- [Site templates](docs/SITE_TEMPLATES.md) to share how a site is set up. Download the settings, route policies and rules of a site as a JSON file without any hostname, origin, key, secret or traffic history, and let others create a site from it or apply it to a site they already have, after a summary of everything that would weaken protection
+- Export of whole sites to a passphrase-protected file, with certificates, secrets and optional traffic history, as a backup or to move sites between instances that cannot reach each other (see [Site migration](docs/SITE_MIGRATION.md))
 - SQLite by default with PostgreSQL, MySQL, and MariaDB support
 - Docker Compose deployment
 
@@ -72,7 +76,7 @@ These projects overlap, but they optimize for different jobs:
 | [**Nginx**](https://nginx.org/)                           | A general-purpose web server and proxy with a large configuration and module ecosystem                          |
 | [**Apache HTTP Server**](https://httpd.apache.org/)       | A general-purpose, module-based web server that can also act as a capable HTTP proxy                            |
 
-This is a capability comparison, not a performance or security benchmark. It compares the free/community distributions and their standard first-party modules. Paid editions and third-party extensions are called out rather than counted as built in. Features vary by version and packaging, and this section was reviewed against upstream documentation in September 2026.
+This is a capability comparison, not a performance or security benchmark. It compares the free/community distributions and their standard first-party modules. Paid editions and third-party extensions are called out rather than counted as built in. Features vary by version and packaging, and this section was reviewed against upstream documentation in September 2026. The rows for site configuration export, speed limits and tunnels were added in January 2027.
 
 Legend:
 
@@ -84,17 +88,18 @@ A feature can still require configuration when marked ✅.
 
 ### Setup & TLS
 
-|                                            | BurrowGate                                                | Traefik                                           | Nginx Proxy Manager               | Caddy                         | Nginx                                                         | Apache                      |
-| ------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------- | --------------------------------- | ----------------------------- | ------------------------------------------------------------- | --------------------------- |
-| Primary configuration surface              | Web dashboard                                             | Files, labels, CRDs                               | Web dashboard                     | Caddyfile or JSON API         | Text files                                                    | Text files                  |
-| Configuration automation through JSON/API  | ✅ complete permission-scoped dashboard API (OpenAPI 3.2) | ⚠️ status API is read-only (writes use providers) | ✅ bearer-token API (OpenAPI 3.1) | ✅ native JSON config API     | ⚠️ JSON control/reload API (configuration remains file-based) | ❌ files and reload signals |
-| Config as code / GitOps                    | ❌ dashboard/database state                               | ✅                                                | ❌ dashboard/database state       | ✅                            | ✅                                                            | ✅                          |
-| Docker/Kubernetes service discovery        | ❌ manual origins                                         | ✅ provider integrations                          | ❌ manual hosts                   | ❌                            | ❌                                                            | ❌                          |
-| Automatic ACME certificates                | ✅ HTTP-01, RFC 2136 DNS-01 (no wildcard issuance)        | ✅ HTTP-01, DNS-01, TLS-ALPN                      | ✅ HTTP-01 and DNS plugins        | ✅ automatic, DNS via modules | ⚠️ optional official ACME module or Certbot                   | ✅ `mod_md`                 |
-| Custom PEM certificates / multi-domain SNI | ✅                                                        | ✅                                                | ✅                                | ✅                            | ✅                                                            | ✅                          |
-| Scheduled listener-affecting changes       | ✅ dashboard scheduler                                    | ❌                                                | ❌                                | ❌                            | ❌                                                            | ❌                          |
+|                                            | BurrowGate                                                                                                                       | Traefik                                           | Nginx Proxy Manager                         | Caddy                         | Nginx                                                         | Apache                      |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------- | ----------------------------- | ------------------------------------------------------------- | --------------------------- |
+| Primary configuration surface              | Web dashboard                                                                                                                    | Files, labels, CRDs                               | Web dashboard                               | Caddyfile or JSON API         | Text files                                                    | Text files                  |
+| Configuration automation through JSON/API  | ✅ complete permission-scoped dashboard API (OpenAPI 3.2)                                                                        | ⚠️ status API is read-only (writes use providers) | ✅ bearer-token API (OpenAPI 3.1)           | ✅ native JSON config API     | ⚠️ JSON control/reload API (configuration remains file-based) | ❌ files and reload signals |
+| Config as code / GitOps                    | ⚠️ site templates as JSON files applied through the API, live state stays in the database                                        | ✅                                                | ❌ dashboard/database state                 | ✅                            | ✅                                                            | ✅                          |
+| Site configuration export and import       | ✅ shareable JSON templates without hostnames, keys or secrets, and encrypted full exports with certificates and traffic history | ✅ files and labels                               | ⚠️ API scripts or a copy of the data volume | ✅ Caddyfile or JSON          | ✅ text files                                                 | ✅ text files               |
+| Docker/Kubernetes service discovery        | ❌ manual origins                                                                                                                | ✅ provider integrations                          | ❌ manual hosts                             | ❌                            | ❌                                                            | ❌                          |
+| Automatic ACME certificates                | ✅ HTTP-01, RFC 2136 DNS-01 (no wildcard issuance)                                                                               | ✅ HTTP-01, DNS-01, TLS-ALPN                      | ✅ HTTP-01 and DNS plugins                  | ✅ automatic, DNS via modules | ⚠️ optional official ACME module or Certbot                   | ✅ `mod_md`                 |
+| Custom PEM certificates / multi-domain SNI | ✅                                                                                                                               | ✅                                                | ✅                                          | ✅                            | ✅                                                            | ✅                          |
+| Scheduled listener-affecting changes       | ✅ dashboard scheduler                                                                                                           | ❌                                                | ❌                                          | ❌                            | ❌                                                            | ❌                          |
 
-BurrowGate and Nginx Proxy Manager prioritize point-and-click administration. BurrowGate's database-backed state is not declarative GitOps, but it is fully automatable: every admin JSON endpoint is available to permission-scoped full-access tokens, and the live OpenAPI document is tested against the registered route set. Traefik, Caddy, Nginx, and Apache are better fits when version-controlled declarative configuration is a requirement. Traefik is the clear specialist when routes should follow a changing container or Kubernetes fleet automatically. See [API tokens and OpenAPI](docs/API_TOKENS.md).
+BurrowGate and Nginx Proxy Manager prioritize point-and-click administration. BurrowGate's database-backed state is not declarative GitOps, but it is fully automatable: every admin JSON endpoint is available to permission-scoped full-access tokens, and the live OpenAPI document is tested against the registered route set. A [site template](docs/SITE_TEMPLATES.md) narrows the gap. It is a JSON file with the settings, route policies and rules of one site that can be kept in a repository and applied again through the dashboard or the API, while hostnames, origins and certificates stay in the database. Traefik, Caddy, Nginx, and Apache are better fits when version-controlled declarative configuration is a requirement. Traefik is the clear specialist when routes should follow a changing container or Kubernetes fleet automatically. See [API tokens and OpenAPI](docs/API_TOKENS.md).
 
 ### Security & Access Control
 
@@ -117,16 +122,18 @@ BurrowGate's distinction is the integration: bot and privacy-network identity an
 
 ### Traffic Management
 
-|                                             | BurrowGate                                                                                                                       | Traefik                                                | Nginx Proxy Manager           | Caddy                                                | Nginx                                                  | Apache                     |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------- | ---------------------------------------------------- | ------------------------------------------------------ | -------------------------- |
-| HTTP load balancing                         | ✅ priority, round robin, weighted, sticky sessions                                                                              | ✅ round robin, weighted, sticky cookies               | ❌ one upstream per host UI   | ✅ multiple policies and sticky cookies              | ✅ multiple policies                                   | ✅ `mod_proxy_balancer`    |
-| Active origin health checks                 | ✅ with maintenance fallback                                                                                                     | ✅                                                     | ❌                            | ✅ built in                                          | ⚠️ active checks in NGINX Plus, passive in OSS         | ✅ `mod_proxy_hcheck`      |
-| TCP/UDP proxying                            | ✅ TLS termination and health checks                                                                                             | ✅ TCP/UDP routers                                     | ✅ TCP/UDP streams            | ⚠️ third-party layer4 module                         | ✅ stream module                                       | ❌                         |
-| TCP/UDP protection and per-client analytics | ✅ IP/CIDR/ASN/country policy, connection limits, managed rules, bandwidth auto-bans, live peers, GeoIP, UDP amplification guard | ⚠️ IP allowlists/connection limits, external analytics | ❌ stream forwarding only     | ⚠️ third-party layer4 modules and external analytics | ⚠️ stream access/limit modules plus external analytics | ❌ no generic stream proxy |
-| Static file serving from disk               | ✅ folder picker, SPA fallback, mixable with proxy origins                                                                       | ❌                                                     | ❌                            | ✅                                                   | ✅                                                     | ✅                         |
-| Reverse-proxy response caching              | ✅ bounded cache with dashboard purge                                                                                            | ⚠️ plugin or paid product                              | ⚠️ custom nginx configuration | ⚠️ third-party module                                | ✅ `proxy_cache`                                       | ✅ `mod_cache`             |
+|                                             | BurrowGate                                                                                                                       | Traefik                                                  | Nginx Proxy Manager            | Caddy                                                | Nginx                                                                                                | Apache                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| HTTP load balancing                         | ✅ priority, round robin, weighted, sticky sessions                                                                              | ✅ round robin, weighted, sticky cookies                 | ❌ one upstream per host UI    | ✅ multiple policies and sticky cookies              | ✅ multiple policies                                                                                 | ✅ `mod_proxy_balancer`                    |
+| Active origin health checks                 | ✅ with maintenance fallback                                                                                                     | ✅                                                       | ❌                             | ✅ built in                                          | ⚠️ active checks in NGINX Plus, passive in OSS                                                       | ✅ `mod_proxy_hcheck`                      |
+| TCP/UDP proxying                            | ✅ TLS termination and health checks                                                                                             | ✅ TCP/UDP routers                                       | ✅ TCP/UDP streams             | ⚠️ third-party layer4 module                         | ✅ stream module                                                                                     | ❌                                         |
+| TCP/UDP protection and per-client analytics | ✅ IP/CIDR/ASN/country policy, connection limits, managed rules, bandwidth auto-bans, live peers, GeoIP, UDP amplification guard | ⚠️ IP allowlists/connection limits, external analytics   | ❌ stream forwarding only      | ⚠️ third-party layer4 modules and external analytics | ⚠️ stream access/limit modules plus external analytics                                               | ❌ no generic stream proxy                 |
+| Transfer speed limits                       | ✅ per visitor IP and per site in total, downloads and uploads, on sites, routes and streams                                     | ⚠️ third-party plugin (built-in limiter counts requests) | ⚠️ custom nginx configuration  | ⚠️ third-party module                                | ✅ `limit_rate` per request for HTTP downloads, upload and download rates per connection for streams | ✅ `mod_ratelimit`, downloads per response |
+| Built-in tunnel to origins behind NAT       | ✅ outbound agent for sites, WebSockets, TCP and UDP with TLS 1.3, speed limits and a speed test                                 | ⚠️ external VPN or tunnel tool                           | ⚠️ external VPN or tunnel tool | ⚠️ external VPN or tunnel tool                       | ⚠️ external VPN or tunnel tool                                                                       | ⚠️ external VPN or tunnel tool             |
+| Static file serving from disk               | ✅ folder picker, SPA fallback, mixable with proxy origins                                                                       | ❌                                                       | ❌                             | ✅                                                   | ✅                                                                                                   | ✅                                         |
+| Reverse-proxy response caching              | ✅ bounded cache with dashboard purge                                                                                            | ⚠️ plugin or paid product                                | ⚠️ custom nginx configuration  | ⚠️ third-party module                                | ✅ `proxy_cache`                                                                                     | ✅ `mod_cache`                             |
 
-Caddy, Nginx, and Apache offer deeper, more mature general-purpose web-server configuration. BurrowGate instead exposes a narrower set of static serving, caching, origin health, failover, and unusually broad TCP/UDP protection and telemetry controls through the same dashboard used by its proxy and access features. See [Streams](docs/STREAMS.md).
+Caddy, Nginx, and Apache offer deeper, more mature general-purpose web-server configuration. BurrowGate instead exposes a narrower set of static serving, caching, origin health, failover, and unusually broad TCP/UDP protection and telemetry controls through the same dashboard used by its proxy and access features. Speed limits count per visitor IP address across all of its connections, where Nginx and Apache limit each request or connection on its own. A [tunnel](docs/TUNNELS.md) reaches origins in a network without an open port, which the other tools leave to a VPN or a separate tunnel program. See [Streams](docs/STREAMS.md) and [Bandwidth](docs/BANDWIDTH.md).
 
 ### Observability & Alerting
 
@@ -157,7 +164,7 @@ This is the central trade-off: BurrowGate is the youngest project here, with the
 
 ### Which one should you use?
 
-- **Reach for BurrowGate** if you want one dashboard-managed gateway that terminates TLS, applies integrated request and network protections, gates access behind logins with 2FA, load-balances origins, exposes the complete control surface through a permission-scoped JSON API, and shows you what happened without assembling several companion services.
+- **Reach for BurrowGate** if you want one dashboard-managed gateway that terminates TLS, applies integrated request and network protections, gates access behind logins with 2FA, load-balances origins, limits transfer speed per visitor, reaches origins at home through its own tunnel, exposes the complete control surface through a permission-scoped JSON API, and shows you what happened without assembling several companion services.
 - **Reach for Traefik** if you're running Kubernetes or a large, fast-changing Docker fleet and want routing to auto-discover services from labels/CRDs, since its dynamic-configuration model is more mature for that specific job.
 - **Reach for Nginx Proxy Manager** if you want a focused GUI for common homelab proxy hosts, certificates, access lists, and TCP/UDP forwarding.
 - **Reach for Caddy** if you want automatic HTTPS, a concise configuration, and a highly capable general-purpose web server without an integrated management dashboard.
@@ -402,6 +409,9 @@ BurrowGate checks GitHub Releases for a newer stable version every hour (`BG_UPD
 | `BG_ACME_EMAIL`                           | empty                                | Default ACME contact email                                                                      |
 | `BG_HA_PORT`                              | `7443`                               | Port the servers of a cluster use to talk to each other (see `docs/HIGH_AVAILABILITY.md`)       |
 | `BG_HA_DISCONNECTED_READY_GRACE_SECONDS`  | `60`                                 | How long a follower stays "ready" behind the load balancer after it lost the leader             |
+| `BG_TUNNEL_PORT`                          | `7844`                               | Port tunnel agents connect to over TCP and UDP (see `docs/TUNNELS.md`)                          |
+| `BG_TUNNEL_POOL_SIZE`                     | `4`                                  | Spare connections each tunnel agent keeps open for the next visitor                             |
+| `BG_TUNNEL_HISTORY_DAYS`                  | `30`                                 | How long tunnel traffic and link history is kept                                                |
 | `BG_SITE_MIGRATION_MAX_BYTES`             | `134217728`                          | Largest encrypted site migration sent or received (see `docs/SITE_MIGRATION.md`)                |
 | `BG_SITE_MIGRATION_MAX_EXPANDED_BYTES`    | `536870912`                          | Largest site migration accepted once decompressed (see `docs/SITE_MIGRATION.md`)                |
 
@@ -453,6 +463,14 @@ BG_DEFAULT_ORIGIN=http://10.0.0.20:8989
 
 Environment settings only seed an empty database. Existing sites are managed from the dashboard.
 
+## Site Templates and Export Files
+
+A site can leave BurrowGate as a file in two ways.
+
+A **site template** is a readable JSON file with the settings, route policies and rules of a site. It holds no hostname, origin address, certificate, key, secret or traffic history, so it is safe to publish next to the application it was made for. Choose **Template** in the site editor to download one. Choose **Import** in the **Sites** tab to create a site from a template, or **Template** in the editor of an existing site to apply one to it. A summary lists every setting that would weaken protection before anything changes, and challenges that need keys ask for your own. See [`docs/SITE_TEMPLATES.md`](docs/SITE_TEMPLATES.md).
+
+An **export file** holds whole sites with their certificates, secrets and, if you want, their traffic history. It is encrypted with a passphrase and is meant as a backup or for moving sites between instances that cannot reach each other. Create one under **Migrations** with **Export sites** and read it in with **Import a file**. The import goes through the same review and confirmation with password and second factor as a direct migration. See [`docs/SITE_MIGRATION.md`](docs/SITE_MIGRATION.md).
+
 ## GeoIP Analytics
 
 BurrowGate can store an ISO country code and an ASN (with organization name) with each request event, visitor session, and stream event. Bandwidth buckets keep the country code only. The dashboard renders an interactive SVG world map for request volume, newly created sessions, and client bandwidth by country, plus a "Top ASNs" list by network provider.
@@ -498,6 +516,8 @@ See [`docs/CROWDSEC.md`](docs/CROWDSEC.md).
 ## Bandwidth Monitoring
 
 The **Bandwidth** tab separates payload traffic between users and BurrowGate from traffic between BurrowGate and origin servers. It provides time-series charts, HTTP/WebSocket totals, the busiest client IPs, one-click site blocking, and client bandwidth by country. Counters are streamed without buffering bodies and persisted as efficient one-minute aggregates.
+
+A site, a route or a stream can also have speed limits. They slow each visitor IP address, or all visitors together, down to a set download and upload speed and ban nobody.
 
 See [`docs/BANDWIDTH.md`](docs/BANDWIDTH.md).
 
@@ -683,6 +703,27 @@ Private keys are encrypted with AES-256-GCM before they are stored in SQL. The e
 Back up the database and master key together. Losing the master key makes stored private keys unusable.
 
 See [`docs/TLS.md`](docs/TLS.md).
+
+## Tunnels
+
+A tunnel reaches origins in a network that accepts no incoming connections. Run BurrowGate on a server with a public address, run the agent next to the services at home, and put a site's origin or a stream on the tunnel. The agent dials out, so the home router needs no open port and the home address stays private.
+
+1. Allow TCP and UDP port `7844` on the BurrowGate server.
+2. Open **Tunnels** in the dashboard, add a tunnel and copy its token.
+3. Start the agent in the home network:
+
+```sh
+docker run -d --name burrowgate-agent --restart unless-stopped \
+  --network host --no-healthcheck \
+  -e BG_TUNNEL_TOKEN=bgt1_... \
+  rabbitcompany/burrowgate:latest bun src/agent.ts
+```
+
+4. Choose the tunnel in the origin or stream form. The origin address is the one the agent sees, such as `http://127.0.0.1:8080`.
+
+Traffic between BurrowGate and the agent always uses TLS 1.3 with a post-quantum key exchange. The cipher is AES-GCM, or ChaCha20-Poly1305 on machines without AES instructions. Each tunnel, origin and stream can have a speed limit in each direction, so a slow home line is not filled by one site. The Tunnels page has a speed test and shows live speed, traffic per site and stream, round trip time and UDP packet loss.
+
+See [`docs/TUNNELS.md`](docs/TUNNELS.md).
 
 ## TCP and UDP Streams
 

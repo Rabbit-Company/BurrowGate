@@ -2,6 +2,7 @@ import { repository } from "../db/repository.ts";
 import { Logger } from "../logger.ts";
 import type { LatencyCheckResult, StreamRecord } from "../types.ts";
 import { notificationService } from "./notification-service.ts";
+import { tunnelService } from "./tunnel-service.ts";
 import { openMetrics } from "./openmetrics-service.ts";
 
 type StreamHealthState = "unknown" | "up" | "down";
@@ -143,7 +144,14 @@ class StreamHealthManager {
 	private async runCheck(runtime: RuntimeStreamHealth): Promise<void> {
 		runtime.running = true;
 		try {
-			const result = await tcpConnectLatency(runtime.stream.forward_host, runtime.stream.forward_port, Number(runtime.stream.origin_health_check_timeout_ms));
+			const timeoutMs = Number(runtime.stream.origin_health_check_timeout_ms);
+			const tunnelTarget = tunnelService.streamTarget(runtime.stream);
+			const result: LatencyCheckResult = tunnelTarget
+				? await tunnelService.gateway.probe(tunnelTarget, timeoutMs).then(
+						(latencyMs) => ({ latencyMs, timedOut: false }),
+						() => ({ latencyMs: null, timedOut: true }),
+					)
+				: await tcpConnectLatency(runtime.stream.forward_host, runtime.stream.forward_port, timeoutMs);
 			openMetrics.recordStreamOriginHealthCheck(runtime.stream.id, result.timedOut, result.latencyMs ?? Number(runtime.stream.origin_health_check_timeout_ms));
 			const bucketStart = Math.floor(Date.now() / 60_000) * 60_000;
 			await repository.addStreamOriginLatencyResult(runtime.stream.id, bucketStart, result);

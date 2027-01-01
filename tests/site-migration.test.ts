@@ -18,6 +18,8 @@ import {
 	acceptOffer,
 	createMigrationRequest,
 	exportSites,
+	exportSitesToFile,
+	importSitesFromFile,
 	offerView,
 	parseMigrationCode,
 	receiveOffer,
@@ -105,7 +107,7 @@ async function createSourceSite(): Promise<SourceSite> {
 	await addIpRule(site.id, "203.0.113.0/24", "block", "site rule", null);
 
 	// A secret nested inside JSON, and a value that only looks like ciphertext.
-	await db`UPDATE sites SET challenge_policy_json=${JSON.stringify({ steps: [{ provider: "turnstile", secretKey: await encryptSecret("captcha-secret") }], rulesetVersion: "v1.2.3" })} WHERE id=${site.id}`;
+	await db`UPDATE sites SET challenge_policy_json=${JSON.stringify([{ provider: "turnstile", config: { siteKey: "captcha-site-key", secretKey: await encryptSecret("captcha-secret"), rulesetVersion: "v1.2.3" } }])} WHERE id=${site.id}`;
 
 	for (let index = 0; index < 1_234; index++) {
 		await db`INSERT INTO request_events (id, site_id, ip, method, path, status, decision, latency_ms, created_at)
@@ -201,9 +203,9 @@ describe("site migration end to end", () => {
 		expect(await decryptSecret(site!.health_alert_webhook_secret!)).toBe("webhook-signing-secret");
 		expect(await decryptSecret(site!.health_alert_webhook_url!)).toBe("https://hooks.test/alert");
 
-		const policy = JSON.parse(site!.challenge_policy_json) as { steps: Array<{ secretKey: string }>; rulesetVersion: string };
-		expect(await decryptSecret(policy.steps[0]!.secretKey)).toBe("captcha-secret");
-		expect(policy.rulesetVersion).toBe("v1.2.3");
+		const policy = JSON.parse(site!.challenge_policy_json) as Array<{ config: { secretKey: string; rulesetVersion: string } }>;
+		expect(await decryptSecret(policy[0]!.config.secretKey)).toBe("captcha-secret");
+		expect(policy[0]!.config.rulesetVersion).toBe("v1.2.3");
 
 		const certificate = (await db`SELECT * FROM certificates WHERE site_id=${source.siteId}`)[0] as { encrypted_private_key: string };
 		expect(await decryptSecret(certificate.encrypted_private_key)).toContain("SECRET");
@@ -402,6 +404,106 @@ describe("bundle validation", () => {
 		const bundle = await bundleFor(source);
 		bundle.history!.request_events![0]!.site_id = "some-existing-site";
 		expect(() => validateBundle(bundle)).toThrow("does not migrate");
+	});
+});
+
+describe("export to a file", () => {
+	const PASSPHRASE = "a long passphrase for the export";
+
+	test("moves a site through a passphrase-protected file, with the same review and import as a sent migration", async () => {
+		const source = await createSourceSite();
+		const before = (await db`SELECT * FROM sites WHERE id=${source.siteId}`)[0] as Record<string, unknown>;
+		const exported = await exportSitesToFile([source.siteId], true, PASSPHRASE);
+		expect(exported.filename).toBe(`burrowgate-${source.host}-${new Date().toISOString().slice(0, 10)}.bgsites`);
+		expect(exported.historyRows).toBe(1_235);
+		expect(new TextDecoder().decode(exported.file.subarray(0, 8))).toBe("BGSITES1");
+		const readable = new TextDecoder().decode(exported.file);
+		for (const secret of [source.host, "captcha-secret", "webhook-signing-secret", "PRIVATE KEY", "origin.test"]) expect(readable).not.toContain(secret);
+
+		useKey(DESTINATION_KEY);
+		await forgetSite(source);
+		const { offer, manifest } = await importSitesFromFile(exported.file, PASSPHRASE, "198.51.100.7");
+		expect(offer.status).toBe("pending");
+		expect(offerView(offer).fromFile).toBe(true);
+		expect(offerView(offer).fingerprint).toBe(exported.fingerprint);
+		expect(manifest.sites.map((site) => site.publicHost)).toEqual([source.host]);
+		expect(await repository.siteById(source.siteId)).toBeNull();
+
+		const result = await acceptOffer(offer.id, "dest-admin");
+		expect(result.historyErrors).toEqual([]);
+		expect(result.historyImported.request_events).toBe(1_234);
+		const site = await repository.siteById(source.siteId);
+		expect(site?.public_host).toBe(source.host);
+		expect(site?.origin_signing_secret).toBe(before.origin_signing_secret as string);
+		expect(await decryptSecret(site!.health_alert_webhook_secret!)).toBe("webhook-signing-secret");
+		const certificate = (await db`SELECT * FROM certificates WHERE site_id=${source.siteId}`)[0] as { encrypted_private_key: string };
+		expect(await decryptSecret(certificate.encrypted_private_key)).toContain("SECRET");
+		expect((await db`SELECT id FROM route_ip_rules WHERE route_policy_id=${source.routePolicyId}`).length).toBe(1);
+	});
+
+	test("two exports of the same site share nothing an attacker could compare", async () => {
+		const source = await createSourceSite();
+		const first = await exportSitesToFile([source.siteId], false, PASSPHRASE);
+		const second = await exportSitesToFile([source.siteId], false, PASSPHRASE);
+		expect(Buffer.from(first.file.subarray(11, 39)).equals(Buffer.from(second.file.subarray(11, 39)))).toBe(false);
+		expect(Buffer.from(first.file.subarray(39, 103)).equals(Buffer.from(second.file.subarray(39, 103)))).toBe(false);
+	});
+
+	test("refuses a weak passphrase, a wrong one and a file that was changed", async () => {
+		const source = await createSourceSite();
+		await expect(exportSitesToFile([source.siteId], false, "short")).rejects.toThrow("at least 12 characters");
+		await expect(exportSitesToFile([source.siteId], false, undefined)).rejects.toThrow("at least 12 characters");
+		const exported = await exportSitesToFile([source.siteId], false, PASSPHRASE);
+
+		useKey(DESTINATION_KEY);
+		await forgetSite(source);
+		const offersBefore = (await repository.listSiteMigrationOffers()).length;
+		await expect(importSitesFromFile(exported.file, "not the right passphrase", "198.51.100.7")).rejects.toThrow("passphrase is wrong or the file is damaged");
+		await expect(importSitesFromFile(exported.file, "", "198.51.100.7")).rejects.toThrow("Enter the passphrase");
+
+		const flipped = exported.file.slice();
+		flipped[flipped.byteLength - 20]! ^= 0x01;
+		await expect(importSitesFromFile(flipped, PASSPHRASE, "198.51.100.7")).rejects.toThrow("passphrase is wrong or the file is damaged");
+
+		const weakened = exported.file.slice();
+		weakened[8] = 15;
+		await expect(importSitesFromFile(weakened, PASSPHRASE, "198.51.100.7")).rejects.toThrow("passphrase is wrong or the file is damaged");
+		const unsupported = exported.file.slice();
+		unsupported[8] = 4;
+		await expect(importSitesFromFile(unsupported, PASSPHRASE, "198.51.100.7")).rejects.toThrow("does not support");
+		const greedy = exported.file.slice();
+		greedy[8] = 30;
+		await expect(importSitesFromFile(greedy, PASSPHRASE, "198.51.100.7")).rejects.toThrow("does not support");
+
+		await expect(importSitesFromFile(new TextEncoder().encode("not an export"), PASSPHRASE, "198.51.100.7")).rejects.toThrow(
+			"not a BurrowGate site export file",
+		);
+		await expect(
+			importSitesFromFile(new TextEncoder().encode(JSON.stringify({ format: "burrowgate-site-template", version: 1 })), PASSPHRASE, "198.51.100.7"),
+		).rejects.toThrow("site template");
+		expect((await repository.listSiteMigrationOffers()).length).toBe(offersBefore);
+	});
+
+	test("runs one file operation at a time", async () => {
+		const source = await createSourceSite();
+		const first = exportSitesToFile([source.siteId], false, PASSPHRASE);
+		await expect(exportSitesToFile([source.siteId], false, PASSPHRASE)).rejects.toThrow("still running");
+		await first;
+		await exportSitesToFile([source.siteId], false, PASSPHRASE);
+	});
+
+	test("refuses a site without a usable challenge chain", async () => {
+		const source = await createSourceSite();
+		const bundle = structuredClone((await exportSites([source.siteId], false)).bundle);
+		bundle.sites[0]!.config.sites![0]!.challenge_policy_json = "[]";
+		expect(() => validateBundle(bundle)).toThrow("no usable challenge chain");
+		bundle.sites[0]!.config.sites![0]!.challenge_policy_json = JSON.stringify({ steps: [] });
+		expect(() => validateBundle(bundle)).toThrow("no usable challenge chain");
+		bundle.sites[0]!.config.sites![0]!.challenge_policy_json = JSON.stringify([{ provider: "pow-sha256", config: {} }]);
+		bundle.sites[0]!.config.route_policies![0]!.challenge_policy_json = "[]";
+		expect(() => validateBundle(bundle)).toThrow("route policy without a usable challenge chain");
+		bundle.sites[0]!.config.route_policies![0]!.challenge_policy_json = null;
+		expect(() => validateBundle(bundle)).not.toThrow();
 	});
 });
 

@@ -18,7 +18,7 @@ A server that never joins or starts a cluster does none of this. It listens on n
 
 ## What the servers share
 
-Sites, origins, route policies, network rules for sites, routes and streams, streams, certificates and ACME accounts, ACME HTTP challenges, TLS settings, DNS providers, access lists and their users, administrators with their passkeys, recovery codes and permissions, API tokens, single sign-on settings, CrowdSec and Firewall Sync settings, scheduled changes, and the sessions of visitors and administrators.
+Sites, origins, route policies, network rules for sites, routes and streams, streams, certificates and ACME accounts, ACME HTTP challenges, TLS settings, DNS providers, access lists and their users, administrators with their passkeys, recovery codes and permissions, API tokens, single sign-on settings, CrowdSec and Firewall Sync settings, tunnels with their tokens, scheduled changes, and the sessions of visitors and administrators.
 
 ## What each server keeps for itself
 
@@ -27,6 +27,7 @@ Sites, origins, route policies, network rules for sites, routes and streams, str
 - CrowdSec decisions. Every server polls the Local API itself.
 - The last result of a Firewall Sync or CrowdSec run, and when a session or passkey was last used.
 - Site migration codes and offers. They live on the leader.
+- The connection to a [tunnel](TUNNELS.md) agent, its traffic history and its last speed test. The agent connects to every server, so list every server in the tunnel's addresses.
 
 ## Setting it up
 

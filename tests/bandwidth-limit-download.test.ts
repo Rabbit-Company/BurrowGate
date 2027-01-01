@@ -4,6 +4,7 @@ import { clearBandwidthLimitEntries } from "../src/services/bandwidth-limit-serv
 import { evaluateIp } from "../src/services/ip-rule-service.ts";
 import { createSite } from "../src/services/site-service.ts";
 import type { ResolvedHttpPolicy } from "../src/services/http-policy-service.ts";
+import { unlimitedSpeedLimitPolicy } from "../src/services/speed-limit-service.ts";
 
 const bigBody = "x".repeat(2_000);
 
@@ -35,6 +36,7 @@ function policyWithBandwidthLimit(scopeId: string): ResolvedHttpPolicy {
 		protection: { mode: "disabled", rulesetId: "default", excludedRuleIds: [] },
 		banDurations: { low: 0, medium: 600, high: 3_600, critical: 86_400 },
 		bandwidthLimit: { enabled: true, maxBytes: 1_000, windowSeconds: 60, banSeconds: 900, scopeId },
+		speedLimit: unlimitedSpeedLimitPolicy(),
 		bodyCapture: { mode: "disabled", maxRequestBytes: 4_096, maxResponseBytes: 4_096, expiresAt: null, contentTypes: ["*"] },
 		headerCapture: { mode: "disabled", redactAuthHeaders: true, redactedHeaders: [], expiresAt: null },
 		cors: {

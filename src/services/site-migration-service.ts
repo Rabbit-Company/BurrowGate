@@ -22,6 +22,7 @@
  * source is never changed by a migration. Its administrator removes the site
  * there once traffic has moved.
  */
+import { scrypt } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { clusterLeads } from "../cluster/gate.ts";
@@ -49,7 +50,7 @@ import { staticIndexFile, staticRootIsJailed } from "./origin-pool-service.ts";
 import { invalidateAllRouteNetworkPolicy } from "./route-ip-rule-service.ts";
 import { invalidateAllRoutePolicyCache } from "./route-policy-service.ts";
 import { decryptBytesAtRest, decryptSecret, encryptBytesAtRest, encryptSecret, isEncryptedSecret } from "./secret-encryption-service.ts";
-import { normalizePublicHost } from "./site-service.ts";
+import { normalizePublicHost, parseChallengePolicy } from "./site-service.ts";
 import { staticAssetCache } from "./static-cache-service.ts";
 import { requestTlsReload } from "./tls-listener-service.ts";
 import { normalizeRecoveryCode, verifyCode as verifyTotpCode } from "./totp-service.ts";
@@ -594,6 +595,18 @@ function assertMigratedOrigin(row: Record<string, unknown>, siteId: string): voi
 	}
 }
 
+function usableChallengeChain(value: unknown): boolean {
+	// A chain that holds a secret travels as parsed JSON, see revealRowSecrets.
+	const chain = value && typeof value === "object" && "__bgJson" in value ? (value as { __bgJson: unknown }).__bgJson : value;
+	if (typeof chain !== "string" && !Array.isArray(chain)) return false;
+	try {
+		parseChallengePolicy(chain, undefined, false);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Rows are imported as written, so anything the dashboard would refuse on a
  * normal save has to be refused here: where an origin points, what a network
@@ -609,6 +622,13 @@ function assertMigratedSiteContent(site: SiteMigrationBundle["sites"][number]): 
 		throw new SiteMigrationError(`Site ${site.id} has a public host this BurrowGate cannot use: ${String(siteRow.public_host ?? "").slice(0, 200)}`);
 	}
 	if (siteRow.origin_url !== undefined && siteRow.origin_url !== null) assertMigratedOrigin(siteRow, site.id);
+	// A site without a challenge chain cannot be shown or edited afterwards, so it is refused here instead of breaking the site list.
+	if (!usableChallengeChain(siteRow.challenge_policy_json)) throw new SiteMigrationError(`Site ${site.id} has no usable challenge chain`);
+	for (const row of site.config.route_policies ?? []) {
+		if (row.challenge_policy_json !== null && row.challenge_policy_json !== undefined && !usableChallengeChain(row.challenge_policy_json)) {
+			throw new SiteMigrationError(`Site ${site.id} has a route policy without a usable challenge chain`);
+		}
+	}
 	for (const row of site.config.site_origins ?? []) assertMigratedOrigin(row, site.id);
 	for (const row of [...(site.config.ip_rules ?? []), ...(site.config.route_ip_rules ?? [])]) {
 		if (typeof row.network_cidr !== "string" || !parseCidr(row.network_cidr)) {
@@ -843,6 +863,41 @@ async function readBodyLimited(request: Request, maxBytes: number): Promise<Uint
 /** One reply for every unusable code, so a caller cannot tell an unknown code from a spent, revoked or expired one. */
 const INVALID_CODE = "This migration code is not valid. Create a new one on the receiving BurrowGate.";
 
+/** Where an offer came from when it was read from an export file instead of being sent with a migration code. */
+export const SITE_MIGRATION_FILE_SOURCE = "file";
+
+/** Keeps a validated bundle, encrypted at rest, as an offer that waits for an administrator to review and accept it. */
+async function storeOffer(
+	bundle: SiteMigrationBundle,
+	compressed: Uint8Array,
+	requestId: string,
+	sourceIp: string,
+): Promise<{ offer: SiteMigrationOfferRecord; manifest: SiteMigrationManifest }> {
+	const manifest = await reviewBundle(bundle);
+	const offerId = randomId("smo");
+	await mkdir(bundleDirectory(), { recursive: true, mode: 0o700 });
+	await Bun.write(bundlePath(offerId), await encryptBytesAtRest(compressed, offerId), { mode: 0o600 });
+	const offer: SiteMigrationOfferRecord = {
+		id: offerId,
+		request_id: requestId,
+		source_name: bundle.source.name.slice(0, 255),
+		source_version: bundle.source.version.slice(0, 64),
+		source_ip: sourceIp.slice(0, 128),
+		manifest_json: JSON.stringify(manifest),
+		bundle_path: bundlePath(offerId),
+		bundle_sha256: toHex(await sha256Bytes(compressed as Uint8Array<ArrayBuffer>)),
+		bundle_bytes: compressed.byteLength,
+		status: "pending",
+		received_at: Date.now(),
+		expires_at: Date.now() + SITE_MIGRATION_OFFER_TTL_MS,
+		decided_by: null,
+		decided_at: null,
+		result_json: null,
+	};
+	await repository.insertSiteMigrationOffer(offer);
+	return { offer, manifest };
+}
+
 export async function receiveOffer(request: Request, sourceIp: string): Promise<{ offer: SiteMigrationOfferRecord; manifest: SiteMigrationManifest }> {
 	if (!clusterLeads()) {
 		throw new SiteMigrationError("This BurrowGate server does not lead its cluster. Send the migration to the address of the leader instead.", 409);
@@ -890,36 +945,163 @@ export async function receiveOffer(request: Request, sourceIp: string): Promise<
 	// a second delivery racing this one loses here.
 	if (!(await repository.consumeSiteMigrationRequest(record.id, Date.now()))) throw new SiteMigrationError(INVALID_CODE, 401);
 
-	const manifest = await reviewBundle(bundle);
-	const offerId = randomId("smo");
-	await mkdir(bundleDirectory(), { recursive: true, mode: 0o700 });
-	await Bun.write(bundlePath(offerId), await encryptBytesAtRest(compressed, offerId), { mode: 0o600 });
-	const offer: SiteMigrationOfferRecord = {
-		id: offerId,
-		request_id: record.id,
-		source_name: bundle.source.name.slice(0, 255),
-		source_version: bundle.source.version.slice(0, 64),
-		source_ip: sourceIp.slice(0, 128),
-		manifest_json: JSON.stringify(manifest),
-		bundle_path: bundlePath(offerId),
-		bundle_sha256: toHex(await sha256Bytes(compressed as Uint8Array<ArrayBuffer>)),
-		bundle_bytes: compressed.byteLength,
-		status: "pending",
-		received_at: Date.now(),
-		expires_at: Date.now() + SITE_MIGRATION_OFFER_TTL_MS,
-		decided_by: null,
-		decided_at: null,
-		result_json: null,
-	};
-	await repository.insertSiteMigrationOffer(offer);
+	const { offer, manifest } = await storeOffer(bundle, compressed, record.id, sourceIp);
 	Logger.audit("Site migration received and waiting for review", {
-		offerId,
+		offerId: offer.id,
 		requestId: record.id,
 		sourceIp,
 		source: bundle.source.name,
 		sites: bundle.sites.map((site) => site.publicHost),
 	});
 	return { offer, manifest };
+}
+
+// --- Export to a file ---------------------------------------------------------
+
+/**
+ * The same bundle a migration sends, kept as a file. Nothing on the other side
+ * holds a key for it, so it is encrypted with a key derived from a passphrase
+ * the administrator chooses:
+ *
+ *   magic (8) | log2 N (1) | r (1) | p (1) | salt (16) | nonce (12) | AES-256-GCM(gzip(bundle))
+ *
+ * The header is authenticated as additional data, so nobody can swap in weaker
+ * key derivation settings without the decryption failing.
+ */
+const EXPORT_MAGIC = new TextEncoder().encode("BGSITES1");
+const EXPORT_SCRYPT = { logN: 17, r: 8, p: 1 };
+const EXPORT_SALT_BYTES = 16;
+const EXPORT_NONCE_BYTES = 12;
+const EXPORT_HEADER_BYTES = EXPORT_MAGIC.byteLength + 3 + EXPORT_SALT_BYTES + EXPORT_NONCE_BYTES;
+export const SITE_EXPORT_MIN_PASSPHRASE_LENGTH = 12;
+const SITE_EXPORT_MAX_PASSPHRASE_LENGTH = 1_024;
+
+async function exportFileKey(passphrase: string, salt: Uint8Array, logN: number, r: number, p: number): Promise<CryptoKey> {
+	const bytes = await new Promise<Buffer>((resolve, reject) => {
+		scrypt(passphrase.normalize("NFKC"), salt, 32, { N: 2 ** logN, r, p, maxmem: 256 * 2 ** logN * r }, (error, key) => (error ? reject(error) : resolve(key)));
+	});
+	return await crypto.subtle.importKey("raw", new Uint8Array(bytes), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+/** Deriving a key takes about 128 MiB for a moment, so file exports and imports run one at a time. */
+let fileOperationRunning = false;
+async function oneFileOperation<T>(task: () => Promise<T>): Promise<T> {
+	if (fileOperationRunning) throw new SiteMigrationError("Another export or import of a file is still running. Try again in a moment.", 429);
+	fileOperationRunning = true;
+	try {
+		return await task();
+	} finally {
+		fileOperationRunning = false;
+	}
+}
+
+export interface SiteExportFile {
+	file: Uint8Array;
+	filename: string;
+	fingerprint: string;
+	sites: Array<{ id: string; name: string; publicHost: string }>;
+	historyRows: number;
+}
+
+export async function exportSitesToFile(siteIds: string[], includeHistory: boolean, passphraseInput: unknown): Promise<SiteExportFile> {
+	const passphrase = typeof passphraseInput === "string" ? passphraseInput : "";
+	if (passphrase.length < SITE_EXPORT_MIN_PASSPHRASE_LENGTH) {
+		throw new SiteMigrationError(`The passphrase must have at least ${SITE_EXPORT_MIN_PASSPHRASE_LENGTH} characters`);
+	}
+	if (passphrase.length > SITE_EXPORT_MAX_PASSPHRASE_LENGTH) throw new SiteMigrationError("The passphrase is too long");
+	return await oneFileOperation(async () => {
+		const { bundle } = await exportSites(siteIds, includeHistory);
+		const compressed = Bun.gzipSync(new TextEncoder().encode(JSON.stringify(bundle)));
+		// The file comes back as an upload, and Bun accepts no larger request body than this.
+		if (compressed.byteLength + EXPORT_HEADER_BYTES + 65_536 > config.siteMigration.maxBundleBytes) {
+			throw new SiteMigrationError(
+				`These sites come to ${Math.ceil(compressed.byteLength / 1_048_576)} MiB, more than the ${Math.floor(config.siteMigration.maxBundleBytes / 1_048_576)} MiB that can be imported from one file. Export them without traffic history, or fewer sites at a time.`,
+				413,
+			);
+		}
+		const header = new Uint8Array(EXPORT_HEADER_BYTES);
+		header.set(EXPORT_MAGIC, 0);
+		header.set([EXPORT_SCRYPT.logN, EXPORT_SCRYPT.r, EXPORT_SCRYPT.p], EXPORT_MAGIC.byteLength);
+		const salt = crypto.getRandomValues(new Uint8Array(EXPORT_SALT_BYTES));
+		const nonce = crypto.getRandomValues(new Uint8Array(EXPORT_NONCE_BYTES));
+		header.set(salt, EXPORT_MAGIC.byteLength + 3);
+		header.set(nonce, EXPORT_MAGIC.byteLength + 3 + EXPORT_SALT_BYTES);
+		const key = await exportFileKey(passphrase, salt, EXPORT_SCRYPT.logN, EXPORT_SCRYPT.r, EXPORT_SCRYPT.p);
+		const sealed = new Uint8Array(
+			await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: header }, key, compressed as Uint8Array<ArrayBuffer>),
+		);
+		const file = new Uint8Array(header.byteLength + sealed.byteLength);
+		file.set(header, 0);
+		file.set(sealed, header.byteLength);
+		const label = bundle.sites.length === 1 ? bundle.sites[0]!.publicHost.replace(/[^a-z0-9.-]+/giu, "-").slice(0, 80) : `${bundle.sites.length}-sites`;
+		return {
+			file,
+			filename: `burrowgate-${label}-${new Date().toISOString().slice(0, 10)}.bgsites`,
+			fingerprint: migrationFingerprint(toHex(await sha256Bytes(compressed as Uint8Array<ArrayBuffer>))),
+			sites: bundle.sites.map((site) => ({ id: site.id, name: site.name, publicHost: site.publicHost })),
+			historyRows: Object.values(bundle.history ?? {}).reduce((total, rows) => total + (rows?.length ?? 0), 0),
+		};
+	});
+}
+
+/** Reads an export file into an offer. Nothing is imported here: the offer waits for the same review and confirmation as one that was sent. */
+export async function importSitesFromFile(
+	file: Uint8Array,
+	passphraseInput: unknown,
+	sourceIp: string,
+): Promise<{ offer: SiteMigrationOfferRecord; manifest: SiteMigrationManifest }> {
+	if (!clusterLeads()) {
+		throw new SiteMigrationError("This BurrowGate server does not lead its cluster. Import the file on the leader instead.", 409);
+	}
+	await sweepSiteMigrations();
+	if (file.byteLength > config.siteMigration.maxBundleBytes) throw new SiteMigrationError("The file is larger than this BurrowGate accepts", 413);
+	const magic = file.subarray(0, EXPORT_MAGIC.byteLength);
+	if (file.byteLength <= EXPORT_HEADER_BYTES + 16 || !EXPORT_MAGIC.every((byte, index) => magic[index] === byte)) {
+		const start = new TextDecoder().decode(file.subarray(0, 4_096));
+		if (start.includes("burrowgate-site-template")) {
+			throw new SiteMigrationError("This is a site template. Import it from the Sites tab of the dashboard.");
+		}
+		throw new SiteMigrationError("This is not a BurrowGate site export file");
+	}
+	const passphrase = typeof passphraseInput === "string" ? passphraseInput : "";
+	if (!passphrase || passphrase.length > SITE_EXPORT_MAX_PASSPHRASE_LENGTH) throw new SiteMigrationError("Enter the passphrase the file was exported with");
+	const [logN, r, p] = file.subarray(EXPORT_MAGIC.byteLength, EXPORT_MAGIC.byteLength + 3) as unknown as [number, number, number];
+	// The settings come from the file, so they are held to a range that cannot be used to exhaust memory or to make the key cheap to guess.
+	if (logN < 15 || logN > 18 || r !== 8 || p !== 1) throw new SiteMigrationError("This export file uses settings this BurrowGate does not support");
+	const header = file.subarray(0, EXPORT_HEADER_BYTES);
+	const salt = file.subarray(EXPORT_MAGIC.byteLength + 3, EXPORT_MAGIC.byteLength + 3 + EXPORT_SALT_BYTES);
+	const nonce = file.subarray(EXPORT_MAGIC.byteLength + 3 + EXPORT_SALT_BYTES, EXPORT_HEADER_BYTES);
+	return await oneFileOperation(async () => {
+		const key = await exportFileKey(passphrase, salt, logN, r, p);
+		let compressed: Uint8Array;
+		try {
+			compressed = new Uint8Array(
+				await crypto.subtle.decrypt(
+					{ name: "AES-GCM", iv: nonce as Uint8Array<ArrayBuffer>, additionalData: header as Uint8Array<ArrayBuffer> },
+					key,
+					file.subarray(EXPORT_HEADER_BYTES) as Uint8Array<ArrayBuffer>,
+				),
+			);
+		} catch {
+			throw new SiteMigrationError("The passphrase is wrong or the file is damaged");
+		}
+		const expanded = await gunzipLimited(compressed, config.siteMigration.maxExpandedBytes);
+		let bundle: SiteMigrationBundle;
+		try {
+			bundle = validateBundle(JSON.parse(new TextDecoder().decode(expanded)));
+		} catch (error) {
+			if (error instanceof SiteMigrationError) throw error;
+			throw new SiteMigrationError("The export file is damaged");
+		}
+		const stored = await storeOffer(bundle, compressed, SITE_MIGRATION_FILE_SOURCE, sourceIp);
+		Logger.audit("Site export file read and waiting for review", {
+			offerId: stored.offer.id,
+			sourceIp,
+			source: bundle.source.name,
+			sites: bundle.sites.map((site) => site.publicHost),
+		});
+		return stored;
+	});
 }
 
 // --- Sending -----------------------------------------------------------------
@@ -1159,6 +1341,7 @@ export function offerView(offer: SiteMigrationOfferRecord) {
 		sourceName: offer.source_name,
 		sourceVersion: offer.source_version,
 		sourceIp: offer.source_ip,
+		fromFile: offer.request_id === SITE_MIGRATION_FILE_SOURCE,
 		status: offer.status,
 		receivedAt: offer.received_at,
 		expiresAt: offer.expires_at,

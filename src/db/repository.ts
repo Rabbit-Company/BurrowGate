@@ -42,6 +42,10 @@ import type {
 	CrowdSecPollStatus,
 	CrowdSecSettingsRecord,
 	DnsProviderRecord,
+	TunnelBandwidthMinuteRecord,
+	TunnelLinkMinuteRecord,
+	TunnelRecord,
+	TunnelSettingsRecord,
 	FirewallSyncProviderRecord,
 	FirewallSyncStatus,
 	FirewallSyncWhitelistCidrRecord,
@@ -612,6 +616,8 @@ export type ReplicatedEntityType =
 	| "route_country_rule"
 	| "route_asn_rule"
 	| "dns_provider"
+	| "tunnel"
+	| "tunnel_settings"
 	| "admin_session"
 	| "access_session"
 	| "certificate"
@@ -793,6 +799,37 @@ function assertSiteMigrationRow(table: string, row: Record<string, unknown>): vo
 		if (value !== null && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
 			throw new Error(`Invalid value for ${table}.${column} in site migration data`);
 		}
+	}
+}
+
+const SITE_TEMPLATE_TABLES = {
+	route_policies: "route_policy",
+	route_ip_rules: "route_ip_rule",
+	route_country_rules: "route_country_rule",
+	route_asn_rules: "route_asn_rule",
+	ip_rules: "ip_rule",
+	country_rules: "country_rule",
+	asn_rules: "asn_rule",
+} as const satisfies Record<string, ReplicatedEntityType>;
+
+export type SiteTemplateTable = keyof typeof SITE_TEMPLATE_TABLES;
+
+/** One row change made while a site template is applied. Deletes run in the order given, so a route policy's rules come before the policy itself. */
+export interface SiteTemplateChange {
+	table: SiteTemplateTable;
+	op: "insert" | "update" | "delete";
+	id: string;
+	row?: Record<string, unknown>;
+}
+
+function assertSiteTemplateChange(change: SiteTemplateChange): void {
+	if (!Object.hasOwn(SITE_TEMPLATE_TABLES, change.table)) throw new Error(`A site template cannot write table ${change.table}`);
+	if (change.op === "delete") return;
+	if (!change.row || change.row.id !== change.id) throw new Error(`A site template change for ${change.table} is missing its row`);
+	for (const [column, value] of Object.entries(change.row)) {
+		if (!SITE_MIGRATION_COLUMN_PATTERN.test(column)) throw new Error(`Invalid column name in site template data for ${change.table}`);
+		if (value !== null && typeof value !== "string" && typeof value !== "number")
+			throw new Error(`Invalid value for ${change.table}.${column} in site template data`);
 	}
 }
 
@@ -1007,13 +1044,13 @@ export const repository = {
 	},
 	async insertOrigin(origin: SiteOriginRecord): Promise<void> {
 		await db.begin(async (transaction) => {
-			await transaction`INSERT INTO site_origins (id,site_id,name,origin_type,origin_url,static_index_file,static_spa_fallback,enabled,draining,priority,weight,health_check_path,is_primary,mtls_enabled,mtls_certificate_pem,mtls_encrypted_private_key,mtls_ca_pem,created_at,updated_at) VALUES (${origin.id},${origin.site_id},${origin.name},${origin.origin_type},${origin.origin_url},${origin.static_index_file},${origin.static_spa_fallback},${origin.enabled},${origin.draining},${origin.priority},${origin.weight},${origin.health_check_path},${origin.is_primary},${origin.mtls_enabled},${origin.mtls_certificate_pem},${origin.mtls_encrypted_private_key},${origin.mtls_ca_pem},${origin.created_at},${origin.updated_at})`;
+			await transaction`INSERT INTO site_origins (id,site_id,name,origin_type,origin_url,static_index_file,static_spa_fallback,enabled,draining,priority,weight,health_check_path,is_primary,mtls_enabled,mtls_certificate_pem,mtls_encrypted_private_key,mtls_ca_pem,tunnel_id,tunnel_to_home_bps,tunnel_from_home_bps,created_at,updated_at) VALUES (${origin.id},${origin.site_id},${origin.name},${origin.origin_type},${origin.origin_url},${origin.static_index_file},${origin.static_spa_fallback},${origin.enabled},${origin.draining},${origin.priority},${origin.weight},${origin.health_check_path},${origin.is_primary},${origin.mtls_enabled},${origin.mtls_certificate_pem},${origin.mtls_encrypted_private_key},${origin.mtls_ca_pem},${origin.tunnel_id ?? null},${origin.tunnel_to_home_bps ?? 0},${origin.tunnel_from_home_bps ?? 0},${origin.created_at},${origin.updated_at})`;
 			await appendChangelogEntry(transaction, "site_origin", origin.id, "insert", origin);
 		});
 	},
 	async updateOrigin(origin: SiteOriginRecord): Promise<void> {
 		await db.begin(async (transaction) => {
-			await transaction`UPDATE site_origins SET name=${origin.name}, origin_type=${origin.origin_type}, origin_url=${origin.origin_url}, static_index_file=${origin.static_index_file}, static_spa_fallback=${origin.static_spa_fallback}, enabled=${origin.enabled}, draining=${origin.draining}, priority=${origin.priority}, weight=${origin.weight}, health_check_path=${origin.health_check_path}, mtls_enabled=${origin.mtls_enabled}, mtls_certificate_pem=${origin.mtls_certificate_pem}, mtls_encrypted_private_key=${origin.mtls_encrypted_private_key}, mtls_ca_pem=${origin.mtls_ca_pem}, updated_at=${origin.updated_at} WHERE id=${origin.id} AND site_id=${origin.site_id}`;
+			await transaction`UPDATE site_origins SET name=${origin.name}, origin_type=${origin.origin_type}, origin_url=${origin.origin_url}, static_index_file=${origin.static_index_file}, static_spa_fallback=${origin.static_spa_fallback}, enabled=${origin.enabled}, draining=${origin.draining}, priority=${origin.priority}, weight=${origin.weight}, health_check_path=${origin.health_check_path}, mtls_enabled=${origin.mtls_enabled}, mtls_certificate_pem=${origin.mtls_certificate_pem}, mtls_encrypted_private_key=${origin.mtls_encrypted_private_key}, mtls_ca_pem=${origin.mtls_ca_pem}, tunnel_id=${origin.tunnel_id ?? null}, tunnel_to_home_bps=${origin.tunnel_to_home_bps ?? 0}, tunnel_from_home_bps=${origin.tunnel_from_home_bps ?? 0}, updated_at=${origin.updated_at} WHERE id=${origin.id} AND site_id=${origin.site_id}`;
 			await appendChangelogEntry(transaction, "site_origin", origin.id, "update", origin);
 		});
 	},
@@ -3948,9 +3985,9 @@ export const repository = {
 		await db.begin(async (transaction) => {
 			await transaction`DELETE FROM stream_bindings WHERE stream_id=${stream.id}`;
 			if (existing) {
-				await transaction`UPDATE streams SET name=${stream.name},incoming_port=${stream.incoming_port},forward_host=${stream.forward_host},forward_port=${stream.forward_port},tcp_enabled=${stream.tcp_enabled},udp_enabled=${stream.udp_enabled},proxy_protocol=${stream.proxy_protocol},incoming_proxy_protocol=${stream.incoming_proxy_protocol ?? 0},proxy_protocol_trusted_cidrs_json=${stream.proxy_protocol_trusted_cidrs_json ?? null},certificate_id=${stream.certificate_id},event_retention_days=${stream.event_retention_days},default_ip_action=${stream.default_ip_action},default_country_action=${stream.default_country_action},max_connections_per_ip=${stream.max_connections_per_ip},connection_rate_limit_enabled=${stream.connection_rate_limit_enabled},connection_rate_limit_algorithm=${stream.connection_rate_limit_algorithm},connection_rate_limit_window_ms=${stream.connection_rate_limit_window_ms},connection_rate_limit_max=${stream.connection_rate_limit_max},connection_rate_limit_refill_rate=${stream.connection_rate_limit_refill_rate},connection_rate_limit_refill_interval_ms=${stream.connection_rate_limit_refill_interval_ms},connection_rate_limit_precision_ms=${stream.connection_rate_limit_precision_ms},udp_amplification_max_ratio=${stream.udp_amplification_max_ratio},protection_policy_json=${stream.protection_policy_json},network_privacy_policy_json=${stream.network_privacy_policy_json ?? null},crowdsec_policy_json=${stream.crowdsec_policy_json ?? null},bandwidth_policy_json=${stream.bandwidth_policy_json},origin_health_check_enabled=${stream.origin_health_check_enabled},origin_health_check_interval_seconds=${stream.origin_health_check_interval_seconds},origin_health_check_timeout_ms=${stream.origin_health_check_timeout_ms},origin_health_check_failure_threshold=${stream.origin_health_check_failure_threshold},origin_health_check_recovery_threshold=${stream.origin_health_check_recovery_threshold},notification_policy_json=${stream.notification_policy_json},updated_at=${stream.updated_at} WHERE id=${stream.id}`;
+				await transaction`UPDATE streams SET name=${stream.name},incoming_port=${stream.incoming_port},forward_host=${stream.forward_host},forward_port=${stream.forward_port},tunnel_id=${stream.tunnel_id ?? null},tunnel_to_home_bps=${stream.tunnel_to_home_bps ?? 0},tunnel_from_home_bps=${stream.tunnel_from_home_bps ?? 0},tcp_enabled=${stream.tcp_enabled},udp_enabled=${stream.udp_enabled},proxy_protocol=${stream.proxy_protocol},incoming_proxy_protocol=${stream.incoming_proxy_protocol ?? 0},proxy_protocol_trusted_cidrs_json=${stream.proxy_protocol_trusted_cidrs_json ?? null},certificate_id=${stream.certificate_id},event_retention_days=${stream.event_retention_days},default_ip_action=${stream.default_ip_action},default_country_action=${stream.default_country_action},max_connections_per_ip=${stream.max_connections_per_ip},connection_rate_limit_enabled=${stream.connection_rate_limit_enabled},connection_rate_limit_algorithm=${stream.connection_rate_limit_algorithm},connection_rate_limit_window_ms=${stream.connection_rate_limit_window_ms},connection_rate_limit_max=${stream.connection_rate_limit_max},connection_rate_limit_refill_rate=${stream.connection_rate_limit_refill_rate},connection_rate_limit_refill_interval_ms=${stream.connection_rate_limit_refill_interval_ms},connection_rate_limit_precision_ms=${stream.connection_rate_limit_precision_ms},udp_amplification_max_ratio=${stream.udp_amplification_max_ratio},protection_policy_json=${stream.protection_policy_json},network_privacy_policy_json=${stream.network_privacy_policy_json ?? null},crowdsec_policy_json=${stream.crowdsec_policy_json ?? null},bandwidth_policy_json=${stream.bandwidth_policy_json},origin_health_check_enabled=${stream.origin_health_check_enabled},origin_health_check_interval_seconds=${stream.origin_health_check_interval_seconds},origin_health_check_timeout_ms=${stream.origin_health_check_timeout_ms},origin_health_check_failure_threshold=${stream.origin_health_check_failure_threshold},origin_health_check_recovery_threshold=${stream.origin_health_check_recovery_threshold},notification_policy_json=${stream.notification_policy_json},updated_at=${stream.updated_at} WHERE id=${stream.id}`;
 			} else {
-				await transaction`INSERT INTO streams (id,name,incoming_port,forward_host,forward_port,tcp_enabled,udp_enabled,proxy_protocol,incoming_proxy_protocol,proxy_protocol_trusted_cidrs_json,certificate_id,event_retention_days,default_ip_action,default_country_action,max_connections_per_ip,connection_rate_limit_enabled,connection_rate_limit_algorithm,connection_rate_limit_window_ms,connection_rate_limit_max,connection_rate_limit_refill_rate,connection_rate_limit_refill_interval_ms,connection_rate_limit_precision_ms,udp_amplification_max_ratio,protection_policy_json,network_privacy_policy_json,crowdsec_policy_json,bandwidth_policy_json,origin_health_check_enabled,origin_health_check_interval_seconds,origin_health_check_timeout_ms,origin_health_check_failure_threshold,origin_health_check_recovery_threshold,notification_policy_json,created_at,updated_at) VALUES (${stream.id},${stream.name},${stream.incoming_port},${stream.forward_host},${stream.forward_port},${stream.tcp_enabled},${stream.udp_enabled},${stream.proxy_protocol},${stream.incoming_proxy_protocol ?? 0},${stream.proxy_protocol_trusted_cidrs_json ?? null},${stream.certificate_id},${stream.event_retention_days},${stream.default_ip_action},${stream.default_country_action},${stream.max_connections_per_ip},${stream.connection_rate_limit_enabled},${stream.connection_rate_limit_algorithm},${stream.connection_rate_limit_window_ms},${stream.connection_rate_limit_max},${stream.connection_rate_limit_refill_rate},${stream.connection_rate_limit_refill_interval_ms},${stream.connection_rate_limit_precision_ms},${stream.udp_amplification_max_ratio},${stream.protection_policy_json},${stream.network_privacy_policy_json ?? null},${stream.crowdsec_policy_json ?? null},${stream.bandwidth_policy_json},${stream.origin_health_check_enabled},${stream.origin_health_check_interval_seconds},${stream.origin_health_check_timeout_ms},${stream.origin_health_check_failure_threshold},${stream.origin_health_check_recovery_threshold},${stream.notification_policy_json},${stream.created_at},${stream.updated_at})`;
+				await transaction`INSERT INTO streams (id,name,incoming_port,forward_host,forward_port,tunnel_id,tunnel_to_home_bps,tunnel_from_home_bps,tcp_enabled,udp_enabled,proxy_protocol,incoming_proxy_protocol,proxy_protocol_trusted_cidrs_json,certificate_id,event_retention_days,default_ip_action,default_country_action,max_connections_per_ip,connection_rate_limit_enabled,connection_rate_limit_algorithm,connection_rate_limit_window_ms,connection_rate_limit_max,connection_rate_limit_refill_rate,connection_rate_limit_refill_interval_ms,connection_rate_limit_precision_ms,udp_amplification_max_ratio,protection_policy_json,network_privacy_policy_json,crowdsec_policy_json,bandwidth_policy_json,origin_health_check_enabled,origin_health_check_interval_seconds,origin_health_check_timeout_ms,origin_health_check_failure_threshold,origin_health_check_recovery_threshold,notification_policy_json,created_at,updated_at) VALUES (${stream.id},${stream.name},${stream.incoming_port},${stream.forward_host},${stream.forward_port},${stream.tunnel_id ?? null},${stream.tunnel_to_home_bps ?? 0},${stream.tunnel_from_home_bps ?? 0},${stream.tcp_enabled},${stream.udp_enabled},${stream.proxy_protocol},${stream.incoming_proxy_protocol ?? 0},${stream.proxy_protocol_trusted_cidrs_json ?? null},${stream.certificate_id},${stream.event_retention_days},${stream.default_ip_action},${stream.default_country_action},${stream.max_connections_per_ip},${stream.connection_rate_limit_enabled},${stream.connection_rate_limit_algorithm},${stream.connection_rate_limit_window_ms},${stream.connection_rate_limit_max},${stream.connection_rate_limit_refill_rate},${stream.connection_rate_limit_refill_interval_ms},${stream.connection_rate_limit_precision_ms},${stream.udp_amplification_max_ratio},${stream.protection_policy_json},${stream.network_privacy_policy_json ?? null},${stream.crowdsec_policy_json ?? null},${stream.bandwidth_policy_json},${stream.origin_health_check_enabled},${stream.origin_health_check_interval_seconds},${stream.origin_health_check_timeout_ms},${stream.origin_health_check_failure_threshold},${stream.origin_health_check_recovery_threshold},${stream.notification_policy_json},${stream.created_at},${stream.updated_at})`;
 			}
 			if (stream.tcp_enabled === 1) {
 				await transaction`INSERT INTO stream_bindings (stream_id,protocol,incoming_port) VALUES (${stream.id},'tcp',${stream.incoming_port})`;
@@ -4840,6 +4877,137 @@ export const repository = {
 			await appendChangelogEntry(transaction, "dns_provider", id, "delete", null);
 		});
 	},
+	async allTunnels(): Promise<TunnelRecord[]> {
+		return (await db`SELECT * FROM tunnels ORDER BY created_at ASC`) as TunnelRecord[];
+	},
+	async tunnelById(id: string): Promise<TunnelRecord | null> {
+		const rows = (await db`SELECT * FROM tunnels WHERE id=${id}`) as TunnelRecord[];
+		return rows[0] ?? null;
+	},
+	async insertTunnel(record: TunnelRecord): Promise<void> {
+		await db.begin(async (transaction) => {
+			await transaction`INSERT INTO tunnels (id,name,token_hash,enabled,to_home_bps,from_home_bps,addresses_json,speed_test_json,speed_test_at,created_at,updated_at) VALUES (${record.id},${record.name},${record.token_hash},${record.enabled},${record.to_home_bps},${record.from_home_bps},${record.addresses_json},${null},${null},${record.created_at},${record.updated_at})`;
+			await appendChangelogEntry(transaction, "tunnel", record.id, "insert", record);
+		});
+	},
+	async updateTunnel(record: TunnelRecord): Promise<void> {
+		await db.begin(async (transaction) => {
+			await transaction`UPDATE tunnels SET name=${record.name}, token_hash=${record.token_hash}, enabled=${record.enabled}, to_home_bps=${record.to_home_bps}, from_home_bps=${record.from_home_bps}, addresses_json=${record.addresses_json}, updated_at=${record.updated_at} WHERE id=${record.id}`;
+			await appendChangelogEntry(transaction, "tunnel", record.id, "update", record);
+		});
+	},
+	async deleteTunnel(id: string): Promise<void> {
+		await db.begin(async (transaction) => {
+			await transaction`DELETE FROM tunnels WHERE id=${id}`;
+			await appendChangelogEntry(transaction, "tunnel", id, "delete", null);
+		});
+	},
+	async recordTunnelSpeedTest(id: string, resultJson: string, testedAt: number): Promise<void> {
+		await db`UPDATE tunnels SET speed_test_json=${resultJson}, speed_test_at=${testedAt} WHERE id=${id}`;
+	},
+	async tunnelSettings(): Promise<TunnelSettingsRecord | null> {
+		const rows = (await db`SELECT * FROM tunnel_settings WHERE id='instance'`) as TunnelSettingsRecord[];
+		return rows[0] ?? null;
+	},
+	async saveTunnelSettings(record: TunnelSettingsRecord): Promise<void> {
+		await db.begin(async (transaction) => {
+			const existing = (await transaction`SELECT id FROM tunnel_settings WHERE id=${record.id}`) as Array<{ id: string }>;
+			if (existing[0]) return;
+			await transaction`INSERT INTO tunnel_settings (id,certificate_pem,encrypted_private_key,fingerprint,created_at) VALUES (${record.id},${record.certificate_pem},${record.encrypted_private_key},${record.fingerprint},${record.created_at})`;
+			await appendChangelogEntry(transaction, "tunnel_settings", record.id, "insert", record);
+		});
+	},
+	async originsUsingTunnel(tunnelId: string): Promise<SiteOriginRecord[]> {
+		return (await db`SELECT * FROM site_origins WHERE tunnel_id=${tunnelId} ORDER BY site_id ASC, created_at ASC`) as SiteOriginRecord[];
+	},
+	async streamsUsingTunnel(tunnelId: string): Promise<StreamRecord[]> {
+		return (await db`SELECT * FROM streams WHERE tunnel_id=${tunnelId} ORDER BY name ASC`) as StreamRecord[];
+	},
+	async addTunnelBandwidthDeltas(records: TunnelBandwidthMinuteRecord[]): Promise<void> {
+		if (records.length === 0) return;
+		const mysql = isMySqlDatabase();
+		await db.begin(async (transaction) => {
+			for (const record of records) {
+				if (mysql) {
+					await transaction`INSERT INTO tunnel_bandwidth_minutes (tunnel_id,bucket_start,route_key,protocol,to_home_bytes,from_home_bytes) VALUES (${record.tunnel_id},${record.bucket_start},${record.route_key},${record.protocol},${record.to_home_bytes},${record.from_home_bytes}) ON DUPLICATE KEY UPDATE to_home_bytes=to_home_bytes+${record.to_home_bytes},from_home_bytes=from_home_bytes+${record.from_home_bytes}`;
+				} else {
+					await transaction`INSERT INTO tunnel_bandwidth_minutes (tunnel_id,bucket_start,route_key,protocol,to_home_bytes,from_home_bytes) VALUES (${record.tunnel_id},${record.bucket_start},${record.route_key},${record.protocol},${record.to_home_bytes},${record.from_home_bytes}) ON CONFLICT (tunnel_id,bucket_start,route_key,protocol) DO UPDATE SET to_home_bytes=tunnel_bandwidth_minutes.to_home_bytes+EXCLUDED.to_home_bytes,from_home_bytes=tunnel_bandwidth_minutes.from_home_bytes+EXCLUDED.from_home_bytes`;
+				}
+			}
+		});
+	},
+	async addTunnelLinkDeltas(records: TunnelLinkMinuteRecord[]): Promise<void> {
+		if (records.length === 0) return;
+		const mysql = isMySqlDatabase();
+		await db.begin(async (transaction) => {
+			for (const record of records) {
+				if (mysql) {
+					await transaction`INSERT INTO tunnel_link_minutes (tunnel_id,bucket_start,rtt_sum_us,rtt_samples,udp_probes_sent,udp_probes_lost,disconnects) VALUES (${record.tunnel_id},${record.bucket_start},${record.rtt_sum_us},${record.rtt_samples},${record.udp_probes_sent},${record.udp_probes_lost},${record.disconnects}) ON DUPLICATE KEY UPDATE rtt_sum_us=rtt_sum_us+${record.rtt_sum_us},rtt_samples=rtt_samples+${record.rtt_samples},udp_probes_sent=udp_probes_sent+${record.udp_probes_sent},udp_probes_lost=udp_probes_lost+${record.udp_probes_lost},disconnects=disconnects+${record.disconnects}`;
+				} else {
+					await transaction`INSERT INTO tunnel_link_minutes (tunnel_id,bucket_start,rtt_sum_us,rtt_samples,udp_probes_sent,udp_probes_lost,disconnects) VALUES (${record.tunnel_id},${record.bucket_start},${record.rtt_sum_us},${record.rtt_samples},${record.udp_probes_sent},${record.udp_probes_lost},${record.disconnects}) ON CONFLICT (tunnel_id,bucket_start) DO UPDATE SET rtt_sum_us=tunnel_link_minutes.rtt_sum_us+EXCLUDED.rtt_sum_us,rtt_samples=tunnel_link_minutes.rtt_samples+EXCLUDED.rtt_samples,udp_probes_sent=tunnel_link_minutes.udp_probes_sent+EXCLUDED.udp_probes_sent,udp_probes_lost=tunnel_link_minutes.udp_probes_lost+EXCLUDED.udp_probes_lost,disconnects=tunnel_link_minutes.disconnects+EXCLUDED.disconnects`;
+				}
+			}
+		});
+	},
+	async tunnelBandwidthMinutes(tunnelId: string, since: number): Promise<Array<{ bucket_start: number; to_home_bytes: number; from_home_bytes: number }>> {
+		const rows =
+			(await db`SELECT bucket_start, COALESCE(SUM(to_home_bytes),0) AS to_home_bytes, COALESCE(SUM(from_home_bytes),0) AS from_home_bytes FROM tunnel_bandwidth_minutes WHERE tunnel_id=${tunnelId} AND bucket_start >= ${since} GROUP BY bucket_start ORDER BY bucket_start ASC`) as Array<
+				Record<string, unknown>
+			>;
+		return rows.map((row) => ({
+			bucket_start: toNumber(row.bucket_start),
+			to_home_bytes: toNumber(row.to_home_bytes),
+			from_home_bytes: toNumber(row.from_home_bytes),
+		}));
+	},
+	async tunnelBandwidthByRoute(
+		tunnelId: string,
+		since: number,
+	): Promise<Array<{ route_key: string; protocol: string; to_home_bytes: number; from_home_bytes: number }>> {
+		const rows =
+			(await db`SELECT route_key, protocol, COALESCE(SUM(to_home_bytes),0) AS to_home_bytes, COALESCE(SUM(from_home_bytes),0) AS from_home_bytes FROM tunnel_bandwidth_minutes WHERE tunnel_id=${tunnelId} AND bucket_start >= ${since} GROUP BY route_key, protocol`) as Array<
+				Record<string, unknown>
+			>;
+		return rows.map((row) => ({
+			route_key: String(row.route_key),
+			protocol: String(row.protocol),
+			to_home_bytes: toNumber(row.to_home_bytes),
+			from_home_bytes: toNumber(row.from_home_bytes),
+		}));
+	},
+	async tunnelBandwidthTotals(since: number): Promise<Array<{ tunnel_id: string; to_home_bytes: number; from_home_bytes: number }>> {
+		const rows =
+			(await db`SELECT tunnel_id, COALESCE(SUM(to_home_bytes),0) AS to_home_bytes, COALESCE(SUM(from_home_bytes),0) AS from_home_bytes FROM tunnel_bandwidth_minutes WHERE bucket_start >= ${since} GROUP BY tunnel_id`) as Array<
+				Record<string, unknown>
+			>;
+		return rows.map((row) => ({
+			tunnel_id: String(row.tunnel_id),
+			to_home_bytes: toNumber(row.to_home_bytes),
+			from_home_bytes: toNumber(row.from_home_bytes),
+		}));
+	},
+	async tunnelLinkMinutes(tunnelId: string, since: number): Promise<TunnelLinkMinuteRecord[]> {
+		const rows = (await db`SELECT * FROM tunnel_link_minutes WHERE tunnel_id=${tunnelId} AND bucket_start >= ${since} ORDER BY bucket_start ASC`) as Array<
+			Record<string, unknown>
+		>;
+		return rows.map((row) => ({
+			tunnel_id: String(row.tunnel_id),
+			bucket_start: toNumber(row.bucket_start),
+			rtt_sum_us: toNumber(row.rtt_sum_us),
+			rtt_samples: toNumber(row.rtt_samples),
+			udp_probes_sent: toNumber(row.udp_probes_sent),
+			udp_probes_lost: toNumber(row.udp_probes_lost),
+			disconnects: toNumber(row.disconnects),
+		}));
+	},
+	async deleteTunnelHistory(tunnelId: string): Promise<void> {
+		await db`DELETE FROM tunnel_bandwidth_minutes WHERE tunnel_id=${tunnelId}`;
+		await db`DELETE FROM tunnel_link_minutes WHERE tunnel_id=${tunnelId}`;
+	},
+	async deleteTunnelHistoryBefore(cutoff: number): Promise<void> {
+		await db`DELETE FROM tunnel_bandwidth_minutes WHERE bucket_start < ${cutoff}`;
+		await db`DELETE FROM tunnel_link_minutes WHERE bucket_start < ${cutoff}`;
+	},
 	async sitesUsingDnsProvider(dnsProviderId: string): Promise<SiteRecord[]> {
 		return (await db`
 			SELECT sites.* FROM sites
@@ -5075,6 +5243,24 @@ export const repository = {
 			}
 		});
 	},
+	/** Applies the route policy and rule changes of a site template in one transaction, so a site never ends up with half of a template. */
+	async applySiteTemplateChanges(changes: SiteTemplateChange[]): Promise<void> {
+		for (const change of changes) assertSiteTemplateChange(change);
+		if (changes.length === 0) return;
+		await db.begin(async (transaction) => {
+			for (const change of changes) {
+				if (change.op === "delete") {
+					await transaction`DELETE FROM ${transaction(change.table)} WHERE id=${change.id}`;
+				} else if (change.op === "insert") {
+					await transaction`INSERT INTO ${transaction(change.table)} ${transaction(change.row!)}`;
+				} else {
+					const { id: _id, ...columns } = change.row!;
+					await transaction`UPDATE ${transaction(change.table)} SET ${transaction(columns)} WHERE id=${change.id}`;
+				}
+				noteClusterChange(SITE_TEMPLATE_TABLES[change.table], change.id);
+			}
+		});
+	},
 	/** Per-node history is not replicated, so this is a plain insert, kept to small transactions so live traffic logging is not held up. */
 	async insertSiteMigrationHistory(table: SiteMigrationHistoryTable, rows: Record<string, unknown>[]): Promise<void> {
 		if (rows.length === 0) return;
@@ -5236,6 +5422,10 @@ const CLUSTER_WRITE_METHOD_NAMES = [
 	"insertDnsProvider",
 	"updateDnsProviderConfig",
 	"deleteDnsProvider",
+	"insertTunnel",
+	"updateTunnel",
+	"deleteTunnel",
+	"saveTunnelSettings",
 	"insertFirewallSyncProvider",
 	"updateFirewallSyncProviderConfig",
 	"deleteFirewallSyncProvider",
@@ -5243,6 +5433,7 @@ const CLUSTER_WRITE_METHOD_NAMES = [
 	"deleteFirewallSyncWhitelistCidr",
 	"saveCrowdSecSettings",
 	"importSiteMigrationConfig",
+	"applySiteTemplateChanges",
 ] as const satisfies ReadonlyArray<keyof typeof repository>;
 
 type AsyncRepositoryMethod = (...args: unknown[]) => Promise<unknown>;

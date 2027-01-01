@@ -20,6 +20,7 @@ import { bindRoutesActions, handleRoutesClick } from "./routes.js";
 import { bindRulesActions, handleRulesClick, loadRules, selectedRuleIds, updateBulkUnbanRulesButton } from "./rules.js";
 import { bindSessionsActions, handleSessionsClick, loadSessions } from "./sessions.js";
 import { bindSiteFormActions, handleSiteFormClick } from "./site-form.js";
+import { bindSiteTemplateActions } from "./site-templates.js";
 import { bindSitesActions, handleSitesClick } from "./sites.js";
 import { tableState } from "./tables.js";
 import { bindTlsActions } from "./tls.js";
@@ -156,6 +157,7 @@ export function bindActions() {
 	bindAccountActions();
 	bindAccessActions();
 	bindSiteFormActions();
+	bindSiteTemplateActions();
 	bindRoutesActions();
 	bindSitesActions();
 	bindMetricsActions();

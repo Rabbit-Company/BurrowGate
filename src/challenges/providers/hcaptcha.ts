@@ -36,6 +36,7 @@ function size(config: Record<string, unknown>): string | undefined {
 
 export const hcaptchaProvider: ChallengeProvider = {
 	name: "hcaptcha",
+	privateConfigKeys: ["siteKey", "secretKey"],
 	clientScript: "/_burrowgate/static/challenges/hcaptcha.js",
 	title: "Confirm you are human",
 	description: "This website asks visitors to complete an hCaptcha challenge before continuing.",

@@ -4,6 +4,13 @@ import { DEFAULT_BANDWIDTH_LIMIT } from "./config.js";
 import { bytesToMib, mibToBytes } from "./format.js";
 import { store } from "./store.js";
 
+const STREAM_SPEED_LIMIT_FIELDS = [
+	["downloadMbps", "Download"],
+	["uploadMbps", "Upload"],
+	["totalDownloadMbps", "TotalDownload"],
+	["totalUploadMbps", "TotalUpload"],
+];
+
 let protectionStreamId = "";
 
 let protectionCatalog = [];
@@ -109,6 +116,7 @@ export async function loadStreamBandwidthLimit() {
 	const policy = await api(`/streams/bandwidth-limit-policy?${queryString({ streamId: protectionStreamId })}`);
 	writeStreamBandwidthLimitProtocol("Tcp", policy.tcp);
 	writeStreamBandwidthLimitProtocol("Udp", policy.udp);
+	for (const [key, suffix] of STREAM_SPEED_LIMIT_FIELDS) byId(`streamSpeedLimit${suffix}`).value = String(policy.speedLimit?.[key] ?? 0);
 }
 
 async function saveStreamBandwidthLimit() {
@@ -120,9 +128,10 @@ async function saveStreamBandwidthLimit() {
 			body: JSON.stringify({
 				tcp: readStreamBandwidthLimitProtocol("Tcp"),
 				udp: readStreamBandwidthLimitProtocol("Udp"),
+				speedLimit: Object.fromEntries(STREAM_SPEED_LIMIT_FIELDS.map(([key, suffix]) => [key, Number(byId(`streamSpeedLimit${suffix}`).value || 0)])),
 			}),
 		});
-		showToast("Bandwidth limit settings saved.");
+		showToast("Bandwidth limit and speed limit settings saved.");
 	} catch (error) {
 		showToast(error.message, "bad");
 	}

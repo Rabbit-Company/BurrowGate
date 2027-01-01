@@ -29,6 +29,22 @@ An offer that nobody accepts within 24 hours is deleted. **Reject** deletes it s
 
 Only BurrowGate's own data moves. If the origin moves too, for example an app with a SQLite database that you now run at home, move the app first and then edit the migrated site's origin URL on the receiving instance before you point DNS at it. Until then the receiving instance proxies to the origin URL the site had on the sending instance.
 
+## Export to a file
+
+A site can also leave as a file. Use it as a backup, or when the two instances cannot reach each other. The file holds exactly what a migration sends, so the table above applies to it as well.
+
+1. **On the instance that has the sites** open **Migrations** and choose **Export sites**. Select the sites and whether to include traffic history.
+2. Enter a passphrase of at least 12 characters, twice, and confirm with your password and a two-factor code.
+3. Your browser saves a file that ends in `.bgsites`. The dialog shows its **fingerprint**. Nothing changes on this instance.
+4. **On the other instance** open **Migrations**, choose **Import a file**, select the file and enter its passphrase.
+5. The sites appear under **Arrived from another BurrowGate**, marked as coming from a file. From here on everything works as with sites that were sent. You review them, compare the fingerprint, and confirm the import with your password and a two-factor code.
+
+The passphrase is the only key to the file. BurrowGate does not keep it, and nobody can open the file without it. Store the passphrase apart from the file.
+
+An export file holds private keys, secrets and, with history, the IP addresses of your visitors. It is not meant to be shared. To give others the setup of a site without any of that, download a [site template](SITE_TEMPLATES.md).
+
+A file can be imported on the instance it came from only after the sites were deleted there, because a site with the same ID or hostname blocks the import.
+
 ## Conflicts
 
 The receiving instance refuses to import, and changes nothing, while any of these is true:
@@ -52,16 +68,19 @@ Each step needs something an attacker would not have:
 - **The delivery** is authenticated with an HMAC of the secret, which never itself travels with the delivery. It is checked before the body is read. A code works once, expires after 15 minutes, and is revoked after 5 deliveries with a wrong proof. The endpoint is also rate-limited.
 - **What arrived** is checked before it is stored. Every row must belong to one of the sites being moved, and only the tables listed above are accepted: a bundle cannot carry an administrator account or change another site. Shared records are accepted only if a migrated site refers to them. The content of each site is checked as well. Its hostname must be a normalized public hostname. A proxied origin must use an `http://` or `https://` address. A static origin must point inside the receiving instance's static sites directory, and its index file must be a bare file name. Every IP rule must be a valid address or CIDR, and an ACME directory must use `https://`. A bundle that fails any of these is refused as a whole.
 - **Until it is accepted**, the delivery is stored encrypted under the receiving instance's master key, in `BG_DATA_DIR/site-migrations` (mode 0600). It is deleted when the offer is accepted, rejected or expires.
+- **An export file** is encrypted with AES-256-GCM. The key comes from the passphrase through scrypt (N = 2^17, r = 8, p = 1) with a random salt, so guessing passphrases is slow and costs 128 MiB of memory for each guess. The settings and the salt are part of what is authenticated, so a changed file or weaker settings make the decryption fail. Exporting asks for the password and a second factor, like sending. The file goes straight to your browser and is never written to the disk of the server. Reading a file in needs a signed-in administrator, and the import itself asks for the password and a second factor again. Only one file is exported or read at a time.
 - **The fingerprint** is part of the hash of what was sent. Comparing it with the sending administrator shows that what you are about to import came from them.
 - The import is one database transaction, so either all of a site's configuration arrives or none does. History is imported afterwards, in batches. If any history fails, the error is reported and the configuration stays in place.
 
-Every step is recorded in the admin audit log on its instance: `site_migration.code.create`, `site_migration.code.revoke`, `site_migration.send`, `site_migration.accept`, `site_migration.reject`.
+Every step is recorded in the admin audit log on its instance: `site_migration.code.create`, `site_migration.code.revoke`, `site_migration.send`, `site_migration.accept`, `site_migration.reject`, `site_migration.export_file`, `site_migration.import_file`.
 
 ## High availability
 
 Migrations are kept on the leader. On a follower, the Migrations page shows the codes and offers of the leader, and every action is forwarded to the leader. Imported configuration reaches the other servers like any other change. Imported traffic history stays on the leader, because every server keeps its own history.
 
 Sending from a cluster is forwarded to the leader too, so the sites and their history come from the database of the leader.
+
+Exporting to a file and reading a file in are forwarded to the leader in the same way.
 
 ## Limits
 
@@ -73,3 +92,5 @@ Sending from a cluster is forwarded to the leader too, so the sites and their hi
 One delivery holds at most 50 sites. If the history makes a delivery too large, send the sites in smaller groups, or without history. History older than the receiving instance's retention (`BG_EVENT_RETENTION_DAYS` and related settings) is imported and then removed at the next cleanup.
 
 A reverse proxy in front of the receiving instance must accept request bodies this large on `/_burrowgate/api/admin/site-migrations/incoming`.
+
+An export file has the same size limit as a delivery, because it comes back as an upload. A reverse proxy in front of the instance that reads it must accept request bodies this large on `/_burrowgate/api/admin/site-migrations/import-file`.

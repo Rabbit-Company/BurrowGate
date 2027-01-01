@@ -37,6 +37,7 @@ function password(config: Record<string, unknown>): string {
 
 export const passwordProvider: ChallengeProvider = {
 	name: "password",
+	privateConfigKeys: ["password"],
 	clientScript: "/_burrowgate/static/challenges/password.js",
 	title: "Enter the password",
 	description: "This website asks visitors to enter a password before continuing.",

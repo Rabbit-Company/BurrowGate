@@ -1,18 +1,24 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Web } from "@rabbit-company/web";
 import { generateTOTP } from "@rabbit-company/totp";
+import { config } from "../src/config.ts";
 import { repository } from "../src/db/repository.ts";
 import { registerSiteMigrationAdminRoutes } from "../src/routes/site-migration-admin-routes.ts";
 import { createAdminUser } from "../src/services/admin-user-service.ts";
 import { createApiToken } from "../src/services/api-token-service.ts";
 import { encryptSecret } from "../src/services/secret-encryption-service.ts";
 import { createAdminSession } from "../src/services/session-service.ts";
+import { createSite } from "../src/services/site-service.ts";
 import { generateSecret } from "../src/services/totp-service.ts";
 
 const app = new Web();
 registerSiteMigrationAdminRoutes(app);
 const API = "http://admin.test/_burrowgate/api/admin/site-migrations";
 const PASSWORD = "correct horse battery";
+const PASSPHRASE = "a long passphrase for the export";
 
 interface TestAdmin {
 	cookie: string;
@@ -47,8 +53,16 @@ function call(admin: TestAdmin | null, method: string, path: string, body?: unkn
 }
 
 let admin: TestAdmin;
+const ORIGINAL_DATA_DIRECTORY = config.dataDirectory;
+let dataDirectory = "";
 beforeAll(async () => {
+	dataDirectory = mkdtempSync(join(tmpdir(), "bg-site-migration-routes-"));
+	(config as { dataDirectory: string }).dataDirectory = dataDirectory;
 	admin = await signedInAdmin();
+});
+afterAll(() => {
+	(config as { dataDirectory: string }).dataDirectory = ORIGINAL_DATA_DIRECTORY;
+	rmSync(dataDirectory, { recursive: true, force: true });
 });
 
 describe("site migration admin routes", () => {
@@ -125,6 +139,90 @@ describe("site migration admin routes", () => {
 			}),
 		);
 		expect(forged.status).toBe(401);
+	});
+
+	test("exporting to a file requires the password, a second factor and a passphrase", async () => {
+		const { site } = await createSite({ name: "Exported", publicHost: `export-${crypto.randomUUID().slice(0, 8)}.test`, originUrl: "https://origin.test" });
+		const exportFile = (body: Record<string, unknown>) => call(admin, "POST", "/export-file", { siteIds: [site.id], ...body });
+
+		expect((await exportFile({ password: PASSWORD, passphrase: PASSPHRASE })).status).toBe(401);
+		expect((await exportFile({ password: "wrong password", totpCode: await generateTOTP(admin.totpSecret), passphrase: PASSPHRASE })).status).toBe(401);
+		const weak = await exportFile({ password: PASSWORD, totpCode: await generateTOTP(admin.totpSecret), passphrase: "short" });
+		expect(weak.status).toBe(400);
+		expect(((await weak.json()) as { error: string }).error).toContain("at least 12 characters");
+
+		const member = await signedInAdmin("member");
+		expect((await call(member, "POST", "/export-file", { siteIds: [site.id], password: PASSWORD, passphrase: PASSPHRASE })).status).toBe(403);
+		const { token } = await createApiToken(admin.userId, { name: "export", scope: "full" });
+		expect((await call(null, "POST", "/export-file", { siteIds: [site.id], passphrase: PASSPHRASE }, { authorization: `Bearer ${token}` })).status).toBe(403);
+
+		const exported = await exportFile({ password: PASSWORD, totpCode: await generateTOTP(admin.totpSecret), passphrase: PASSPHRASE });
+		expect(exported.status).toBe(200);
+		expect(exported.headers.get("content-type")).toBe("application/octet-stream");
+		expect(exported.headers.get("content-disposition")).toMatch(/^attachment; filename="burrowgate-export-[0-9a-f]{8}\.test-\d{4}-\d{2}-\d{2}\.bgsites"$/u);
+		expect(exported.headers.get("cache-control")).toBe("no-store");
+		expect(exported.headers.get("x-burrowgate-export-fingerprint")).toMatch(/^[0-9A-F]{4}(-[0-9A-F]{4}){4}$/u);
+		const file = new Uint8Array(await exported.arrayBuffer());
+		expect(new TextDecoder().decode(file.subarray(0, 8))).toBe("BGSITES1");
+
+		const upload = (passphrase: string, who: TestAdmin | null = admin, headers: Record<string, string> = {}) => {
+			const form = new FormData();
+			form.set("passphrase", passphrase);
+			form.set("file", new Blob([file]), "export.bgsites");
+			const request = new Request(`${API}/import-file`, {
+				method: "POST",
+				headers: { ...(who ? { cookie: who.cookie } : {}), "x-burrowgate-admin": "1", ...headers },
+				body: form,
+			});
+			return request.arrayBuffer().then((body) =>
+				app.handle(
+					new Request(`${API}/import-file`, {
+						method: "POST",
+						headers: { ...Object.fromEntries(request.headers), "content-length": String(body.byteLength) },
+						body,
+					}),
+				),
+			);
+		};
+		expect((await upload(PASSPHRASE, null)).status).toBe(401);
+		expect((await upload(PASSPHRASE, member)).status).toBe(403);
+		expect((await upload(PASSPHRASE, admin, { origin: "https://evil.example" })).status).toBe(403);
+		const wrong = await upload("not the passphrase");
+		expect(wrong.status).toBe(400);
+		expect(((await wrong.json()) as { error: string }).error).toContain("passphrase is wrong");
+
+		const imported = await upload(PASSPHRASE);
+		expect(imported.status).toBe(201);
+		const { offer } = (await imported.json()) as {
+			offer: { id: string; status: string; fromFile: boolean; fingerprint: string; manifest: { conflicts: string[] } };
+		};
+		expect(offer.status).toBe("pending");
+		expect(offer.fromFile).toBe(true);
+		expect(offer.fingerprint).toBe(exported.headers.get("x-burrowgate-export-fingerprint")!);
+		expect(offer.manifest.conflicts.length).toBeGreaterThan(0);
+		const listed = (await (await call(admin, "GET", "")).json()) as { offers: Array<{ id: string; fromFile: boolean }> };
+		expect(listed.offers.find((candidate) => candidate.id === offer.id)?.fromFile).toBe(true);
+		expect((await call(admin, "POST", `/offers/${offer.id}/reject`)).status).toBe(200);
+	});
+
+	test("the import refuses an upload that is not a form or has no file", async () => {
+		const notForm = await call(admin, "POST", "/import-file", { passphrase: PASSPHRASE }, { "content-length": "40" });
+		expect(notForm.status).toBe(400);
+		const form = new FormData();
+		form.set("passphrase", PASSPHRASE);
+		const request = new Request(`${API}/import-file`, { method: "POST", headers: { cookie: admin.cookie, "x-burrowgate-admin": "1" }, body: form });
+		const body = await request.arrayBuffer();
+		const noFile = await app.handle(
+			new Request(`${API}/import-file`, {
+				method: "POST",
+				headers: { ...Object.fromEntries(request.headers), "content-length": String(body.byteLength) },
+				body,
+			}),
+		);
+		expect(noFile.status).toBe(400);
+		expect(((await noFile.json()) as { error: string }).error).toBe("Choose an export file");
+		const tooLarge = await call(admin, "POST", "/import-file", {}, { "content-length": "999999999999" });
+		expect(tooLarge.status).toBe(413);
 	});
 
 	test("accept re-asks for the second factor and reports a missing offer", async () => {

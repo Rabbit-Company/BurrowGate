@@ -40,6 +40,8 @@ export interface ChallengeProvider {
 	extraTemplateContext?(publicData: Record<string, unknown>): Record<string, string>;
 	/** Extra visitor-facing text keys this provider's client script (and, for a few providers, verify()'s reason) reads - beyond BASE_CHALLENGE_TEXTS. Site-editable for translation/branding. A key matching a base key overrides that base default for this provider. */
 	readonly defaultTexts?: ReadonlyArray<{ key: string; label: string; default: string }>;
+	/** Config keys that belong to the owner's own account or hold a secret, such as captcha keys or a password. They are left out of site templates that are shared with others. */
+	readonly privateConfigKeys?: readonly string[];
 	validateConfig?(config: Record<string, unknown>): void;
 	/** Transforms step config before it is persisted (encrypting a secret). Called only on write, not on every read. */
 	normalizeConfigForStorage?(config: Record<string, unknown>): Promise<Record<string, unknown>>;

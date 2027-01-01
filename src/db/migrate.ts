@@ -768,6 +768,45 @@ CREATE TABLE IF NOT EXISTS dns_providers (
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tunnels (
+  id VARCHAR(64) PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  token_hash VARCHAR(64) NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  to_home_bps BIGINT NOT NULL DEFAULT 0,
+  from_home_bps BIGINT NOT NULL DEFAULT 0,
+  addresses_json TEXT NOT NULL,
+  speed_test_json TEXT NULL,
+  speed_test_at BIGINT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tunnel_settings (
+  id VARCHAR(16) PRIMARY KEY,
+  certificate_pem TEXT NOT NULL,
+  encrypted_private_key TEXT NOT NULL,
+  fingerprint VARCHAR(64) NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tunnel_bandwidth_minutes (
+  tunnel_id VARCHAR(64) NOT NULL,
+  bucket_start BIGINT NOT NULL,
+  route_key VARCHAR(96) NOT NULL,
+  protocol VARCHAR(8) NOT NULL,
+  to_home_bytes BIGINT NOT NULL DEFAULT 0,
+  from_home_bytes BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (tunnel_id, bucket_start, route_key, protocol)
+);
+CREATE TABLE IF NOT EXISTS tunnel_link_minutes (
+  tunnel_id VARCHAR(64) NOT NULL,
+  bucket_start BIGINT NOT NULL,
+  rtt_sum_us BIGINT NOT NULL DEFAULT 0,
+  rtt_samples INTEGER NOT NULL DEFAULT 0,
+  udp_probes_sent INTEGER NOT NULL DEFAULT 0,
+  udp_probes_lost INTEGER NOT NULL DEFAULT 0,
+  disconnects INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tunnel_id, bucket_start)
+);
 CREATE TABLE IF NOT EXISTS replication_cursor (
   id INTEGER PRIMARY KEY,
   last_applied_seq BIGINT NOT NULL,
@@ -996,6 +1035,8 @@ const indexes = [
 	"CREATE INDEX IF NOT EXISTS idx_stream_origin_latency_stream_bucket ON stream_origin_latency_minutes (stream_id, bucket_start)",
 	"CREATE INDEX IF NOT EXISTS idx_origin_latency_site_bucket ON origin_latency_minutes (site_id, bucket_start)",
 	"CREATE INDEX IF NOT EXISTS idx_firewall_sync_providers_enabled ON firewall_sync_providers (enabled)",
+	"CREATE INDEX IF NOT EXISTS idx_tunnel_bandwidth_bucket ON tunnel_bandwidth_minutes (bucket_start)",
+	"CREATE INDEX IF NOT EXISTS idx_tunnel_link_bucket ON tunnel_link_minutes (bucket_start)",
 	"CREATE INDEX IF NOT EXISTS idx_replication_changelog_entity ON replication_changelog (entity_type, entity_id)",
 ];
 
@@ -1171,6 +1212,9 @@ async function ensureOriginColumns(): Promise<void> {
 		"ALTER TABLE site_origins ADD COLUMN origin_type VARCHAR(16) NOT NULL DEFAULT 'proxy'",
 		"ALTER TABLE site_origins ADD COLUMN static_index_file VARCHAR(255) NULL",
 		"ALTER TABLE site_origins ADD COLUMN static_spa_fallback INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE site_origins ADD COLUMN tunnel_id VARCHAR(64) NULL",
+		"ALTER TABLE site_origins ADD COLUMN tunnel_to_home_bps BIGINT NOT NULL DEFAULT 0",
+		"ALTER TABLE site_origins ADD COLUMN tunnel_from_home_bps BIGINT NOT NULL DEFAULT 0",
 	];
 	for (const statement of statements) {
 		try {
@@ -1208,6 +1252,9 @@ async function ensureStreamColumns(): Promise<void> {
 		"ALTER TABLE streams ADD COLUMN origin_health_check_failure_threshold INTEGER NOT NULL DEFAULT 3",
 		"ALTER TABLE streams ADD COLUMN origin_health_check_recovery_threshold INTEGER NOT NULL DEFAULT 2",
 		"ALTER TABLE streams ADD COLUMN notification_policy_json TEXT NULL",
+		"ALTER TABLE streams ADD COLUMN tunnel_id VARCHAR(64) NULL",
+		"ALTER TABLE streams ADD COLUMN tunnel_to_home_bps BIGINT NOT NULL DEFAULT 0",
+		"ALTER TABLE streams ADD COLUMN tunnel_from_home_bps BIGINT NOT NULL DEFAULT 0",
 	];
 	for (const statement of statements) {
 		try {

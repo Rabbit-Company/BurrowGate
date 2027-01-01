@@ -7,6 +7,15 @@ import { closeModal, openModal } from "./modals.js";
 import { loadOverview } from "./overview.js";
 import { loadSites, renderSites } from "./sites.js";
 import { store } from "./store.js";
+import {
+	fillTunnelSelect,
+	knownTunnels,
+	loadTunnelOptions,
+	tunnelLabel,
+	tunnelRateFromInput,
+	tunnelRateSummary,
+	tunnelRateValue,
+} from "../ui/tunnel-options.js";
 
 let editingOriginId = null;
 
@@ -114,7 +123,7 @@ function renderOriginPool() {
 					const isStatic = origin.originType === "static";
 					const state = isStatic ? "disabled" : (origin.health?.state ?? (origin.enabled ? "unknown" : "disabled"));
 					const address = isStatic ? `${escapeHtml(origin.staticRoot ?? "")} (static)` : escapeHtml(origin.originUrl ?? "");
-					return `<div class="origin-pool-item"><div class="origin-pool-copy"><div class="origin-pool-title"><strong>${escapeHtml(origin.name)}</strong>${origin.isPrimary ? '<span class="badge info">primary</span>' : ""}${isStatic ? "" : `<span class="badge ${healthBadgeClass(state)}">${escapeHtml(state)}</span>`}${origin.draining ? '<span class="badge warn">draining</span>' : ""}${origin.enabled ? "" : '<span class="badge warn">disabled</span>'}${origin.mtls?.enabled ? '<span class="badge info">mtls</span>' : ""}</div><div class="origin-pool-meta"><code>${address}</code><span>Priority ${formatNumber(origin.priority)} | Weight ${formatNumber(origin.weight)}${isStatic ? "" : ` | Health path: ${escapeHtml(origin.healthCheckPath || "site default")}${origin.health?.lastLatencyMs !== null && origin.health?.lastLatencyMs !== undefined ? ` | ${formatDuration(origin.health.lastLatencyMs)}` : ""}`}</span></div></div><div class="origin-pool-actions">${isStatic ? "" : `<button class="button secondary compact" type="button" data-origin-check="${escapeHtml(origin.id)}">Check</button>`}<button class="button secondary compact" type="button" data-origin-edit="${escapeHtml(origin.id)}">Edit</button>${origin.isPrimary ? "" : `<button class="button danger compact" type="button" data-origin-delete="${escapeHtml(origin.id)}">Delete</button>`}</div></div>`;
+					return `<div class="origin-pool-item"><div class="origin-pool-copy"><div class="origin-pool-title"><strong>${escapeHtml(origin.name)}</strong>${origin.isPrimary ? '<span class="badge info">primary</span>' : ""}${isStatic ? "" : `<span class="badge ${healthBadgeClass(state)}">${escapeHtml(state)}</span>`}${origin.draining ? '<span class="badge warn">draining</span>' : ""}${origin.enabled ? "" : '<span class="badge warn">disabled</span>'}${origin.mtls?.enabled ? '<span class="badge info">mtls</span>' : ""}${origin.tunnelId ? '<span class="badge info">tunnel</span>' : ""}</div><div class="origin-pool-meta"><code>${address}</code><span>Priority ${formatNumber(origin.priority)} | Weight ${formatNumber(origin.weight)}${isStatic ? "" : ` | Health path: ${escapeHtml(origin.healthCheckPath || "site default")}${origin.health?.lastLatencyMs !== null && origin.health?.lastLatencyMs !== undefined ? ` | ${formatDuration(origin.health.lastLatencyMs)}` : ""}`}${origin.tunnelId ? ` | Through ${escapeHtml(tunnelLabel(origin.tunnelId))}, ${escapeHtml(tunnelRateSummary(origin.tunnelFromHomeMbps, origin.tunnelToHomeMbps))}` : ""}</span></div></div><div class="origin-pool-actions">${isStatic ? "" : `<button class="button secondary compact" type="button" data-origin-check="${escapeHtml(origin.id)}">Check</button>`}<button class="button secondary compact" type="button" data-origin-edit="${escapeHtml(origin.id)}">Edit</button>${origin.isPrimary ? "" : `<button class="button danger compact" type="button" data-origin-delete="${escapeHtml(origin.id)}">Delete</button>`}</div></div>`;
 				})
 				.join("")
 		: '<p class="muted">No origins are configured.</p>';
@@ -129,6 +138,9 @@ export function resetOriginForm() {
 	byId("originStaticRoot").value = "";
 	byId("originStaticIndexFile").value = "";
 	byId("originStaticSpaFallback").checked = false;
+	byId("originTunnelFromHome").value = "";
+	byId("originTunnelToHome").value = "";
+	void fillTunnelSelect(byId("originTunnel"), "").then(updateOriginTunnelControls);
 	updateOriginTypeControls();
 	byId("originPriority").value = "10";
 	byId("originWeight").value = "1";
@@ -153,6 +165,14 @@ export function resetOriginForm() {
 	updateOriginMtlsControls();
 }
 
+function updateOriginTunnelControls() {
+	const isStatic = byId("originType").value === "static";
+	const tunnelled = !isStatic && Boolean(byId("originTunnel").value);
+	byId("originTunnelGroup").classList.toggle("hidden", isStatic || (knownTunnels().length === 0 && !byId("originTunnel").value));
+	byId("originTunnelFromHomeGroup").classList.toggle("hidden", !tunnelled);
+	byId("originTunnelToHomeGroup").classList.toggle("hidden", !tunnelled);
+}
+
 function updateOriginMtlsControls() {
 	byId("originMtlsSettings").classList.toggle("hidden", !byId("originMtlsEnabled").checked);
 }
@@ -168,6 +188,9 @@ function editOrigin(id) {
 	byId("originStaticRoot").value = origin.staticRoot ?? "";
 	byId("originStaticIndexFile").value = origin.staticIndexFile ?? "";
 	byId("originStaticSpaFallback").checked = Boolean(origin.staticSpaFallback);
+	byId("originTunnelFromHome").value = tunnelRateValue(origin.tunnelFromHomeMbps);
+	byId("originTunnelToHome").value = tunnelRateValue(origin.tunnelToHomeMbps);
+	void fillTunnelSelect(byId("originTunnel"), origin.tunnelId ?? "").then(updateOriginTunnelControls);
 	updateOriginTypeControls();
 	byId("originPriority").value = String(origin.priority);
 	byId("originWeight").value = String(origin.weight);
@@ -278,7 +301,7 @@ function downloadOriginTrustedCa() {
 export async function loadOrigins(siteId) {
 	if (!siteId) return;
 	try {
-		const result = await api(`/sites/${encodeURIComponent(siteId)}/origins`, {}, false);
+		const [result] = await Promise.all([api(`/sites/${encodeURIComponent(siteId)}/origins`, {}, false), loadTunnelOptions()]);
 		store.siteOrigins = result.items ?? [];
 		renderOriginPool();
 	} catch (error) {
@@ -294,6 +317,31 @@ export function updateSiteOriginTypeControls() {
 	byId("siteStaticSpaFallbackGroup").classList.toggle("hidden", !isStatic);
 	byId("siteOriginUrl").required = !isStatic;
 	byId("siteStaticRoot").required = isStatic;
+	const tunnelled = !isStatic && Boolean(byId("siteTunnel").value);
+	byId("siteTunnelGroup").classList.toggle("hidden", isStatic || (knownTunnels().length === 0 && !byId("siteTunnel").value));
+	byId("siteTunnelFromHomeGroup").classList.toggle("hidden", !tunnelled);
+	byId("siteTunnelToHomeGroup").classList.toggle("hidden", !tunnelled);
+}
+
+export async function refreshSiteTunnelOptions() {
+	await fillTunnelSelect(byId("siteTunnel"), byId("siteTunnel").value);
+	updateSiteOriginTypeControls();
+}
+
+export function applySiteTunnel(site) {
+	byId("siteTunnelFromHome").value = tunnelRateValue(site?.tunnelFromHomeMbps);
+	byId("siteTunnelToHome").value = tunnelRateValue(site?.tunnelToHomeMbps);
+	void fillTunnelSelect(byId("siteTunnel"), site?.tunnelId ?? "").then(updateSiteOriginTypeControls);
+}
+
+export function siteTunnelPayload() {
+	if (byId("siteOriginType").value === "static") return {};
+	const tunnelId = byId("siteTunnel").value || null;
+	return {
+		tunnelId,
+		tunnelFromHomeMbps: tunnelId ? tunnelRateFromInput(byId("siteTunnelFromHome")) : 0,
+		tunnelToHomeMbps: tunnelId ? tunnelRateFromInput(byId("siteTunnelToHome")) : 0,
+	};
 }
 
 function updateOriginTypeControls() {
@@ -305,6 +353,7 @@ function updateOriginTypeControls() {
 	byId("originMtlsGroup").classList.toggle("hidden", isStatic);
 	byId("originUrl").required = !isStatic;
 	byId("originStaticRoot").required = isStatic;
+	updateOriginTunnelControls();
 }
 
 function openStaticBrowser(target) {
@@ -365,6 +414,9 @@ async function saveOrigin(event) {
 			enabled: byId("originEnabled").checked,
 			draining: byId("originDraining").checked,
 			mtlsEnabled: originType === "static" ? false : byId("originMtlsEnabled").checked,
+			tunnelId: originType === "static" ? null : byId("originTunnel").value || null,
+			tunnelFromHomeMbps: tunnelRateFromInput(byId("originTunnelFromHome")),
+			tunnelToHomeMbps: tunnelRateFromInput(byId("originTunnelToHome")),
 		};
 		if (originType !== "static") {
 			const mtlsCertificatePem = byId("originMtlsCertificatePem").value.trim();
@@ -391,6 +443,7 @@ async function saveOrigin(event) {
 			byId("siteStaticRoot").value = refreshedSite.staticRoot ?? "";
 			byId("siteStaticIndexFile").value = refreshedSite.staticIndexFile ?? "";
 			byId("siteStaticSpaFallback").checked = Boolean(refreshedSite.staticSpaFallback);
+			applySiteTunnel(refreshedSite);
 			updateSiteOriginTypeControls();
 		}
 		showToast(wasEditing ? "Origin updated." : "Origin added.");
@@ -403,6 +456,7 @@ async function saveOrigin(event) {
 
 export function bindOriginsActions() {
 	byId("siteOriginType").addEventListener("change", updateSiteOriginTypeControls);
+	byId("siteTunnel").addEventListener("change", updateSiteOriginTypeControls);
 	byId("browseSiteStaticRoot").addEventListener("click", () => openStaticBrowser("site"));
 	byId("saveOrigin").addEventListener("click", saveOrigin);
 	byId("newOrigin").addEventListener("click", () => {
@@ -414,6 +468,8 @@ export function bindOriginsActions() {
 	byId("cancelOriginEdit").addEventListener("click", resetOriginForm);
 	byId("originMtlsEnabled").addEventListener("change", updateOriginMtlsControls);
 	byId("originType").addEventListener("change", updateOriginTypeControls);
+	byId("originTunnel").addEventListener("change", updateOriginTunnelControls);
+	void refreshSiteTunnelOptions();
 	byId("browseOriginStaticRoot").addEventListener("click", () => openStaticBrowser("origin"));
 	byId("staticBrowserUp").addEventListener("click", () => void loadStaticBrowser(staticBrowserParentPath ?? ""));
 	byId("staticBrowserSelect").addEventListener("click", selectStaticBrowserFolder);

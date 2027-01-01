@@ -10,13 +10,15 @@ const escapeHtml = (value) =>
 
 async function api(path, options = {}) {
 	const response = await fetch(`${ADMIN_API}${path}`, { ...options, headers: { ...mutationHeaders, ...(options.headers ?? {}) } });
-	if (response.status === 401) {
-		location.href = "/_burrowgate/admin/login";
-		throw new Error("Unauthorized");
-	}
+	if (!response.ok) await fail(response);
+	return await response.json().catch(() => ({}));
+}
+
+// A wrong password or two-factor code also answers with 401, and that one belongs in front of the person who typed it.
+async function fail(response) {
 	const data = await response.json().catch(() => ({}));
-	if (!response.ok) throw new Error(data.error ?? `Request failed (HTTP ${response.status})`);
-	return data;
+	if (response.status === 401 && (!data.error || data.error === "Unauthorized")) location.href = "/_burrowgate/admin/login";
+	throw new Error(data.error ?? `Request failed (HTTP ${response.status})`);
 }
 
 const postJson = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -104,7 +106,7 @@ function renderOffer(offer) {
 		...manifest.accessUsers.map((user) => `access user ${escapeHtml(user.username)}${user.existing ? " (already here, kept)" : ""}`),
 	];
 	return `<div class="migration-offer">
-    <div class="row between"><strong>From ${escapeHtml(manifest.source.name || "another BurrowGate")} (v${escapeHtml(offer.sourceVersion)}, ${escapeHtml(offer.sourceIp)})</strong><span class="badge ${STATE_BADGE[offer.status] ?? ""}">${escapeHtml(offer.status)}</span></div>
+    <div class="row between"><strong>${offer.fromFile ? "From a file exported by" : "From"} ${escapeHtml(manifest.source.name || "another BurrowGate")} (v${escapeHtml(offer.sourceVersion)}, ${offer.fromFile ? "uploaded from " : ""}${escapeHtml(offer.sourceIp)})</strong><span class="badge ${STATE_BADGE[offer.status] ?? ""}">${escapeHtml(offer.status)}</span></div>
     <p class="muted">Arrived ${escapeHtml(formatTime(offer.receivedAt))}, ${escapeHtml(formatBytes(offer.bytes))}. Fingerprint <strong class="mono">${escapeHtml(offer.fingerprint)}</strong>${decidable ? `. Expires ${escapeHtml(formatTime(offer.expiresAt))}.` : offer.decidedBy ? `. ${escapeHtml(offer.status)} by ${escapeHtml(offer.decidedBy)} ${escapeHtml(formatTime(offer.decidedAt))}.` : "."}</p>
     <ul>${manifest.sites
 			.map(
@@ -133,6 +135,9 @@ function renderOffers() {
 				const offer = state.offers.find((candidate) => candidate.id === button.dataset.accept);
 				byId("acceptId").value = offer.id;
 				byId("acceptFingerprint").textContent = offer.fingerprint;
+				byId("acceptHint").textContent = offer.fromFile
+					? "This is the fingerprint that was shown when the file was exported. The sites start serving here as soon as they are imported, for any request that reaches this instance."
+					: "Accept only if the administrator who sent them was shown the same fingerprint. The sites start serving here as soon as they are imported, for any request that reaches this instance.";
 				openModal("accept");
 			}),
 		);
@@ -141,7 +146,11 @@ function renderOffers() {
 		.forEach((button) =>
 			button.addEventListener("click", () =>
 				withButton(button, async () => {
-					if (!(await confirmAction("Reject these sites? What arrived is deleted, and the other BurrowGate has to send them again with a new code."))) return;
+					const offer = state.offers.find((candidate) => candidate.id === button.dataset.reject);
+					const question = offer?.fromFile
+						? "Reject these sites? What was read from the file is deleted here. The file itself stays as it is."
+						: "Reject these sites? What arrived is deleted, and the other BurrowGate has to send them again with a new code.";
+					if (!(await confirmAction(question))) return;
 					await api(`/offers/${encodeURIComponent(button.dataset.reject)}/reject`, { method: "POST" });
 					showToast("Rejected.");
 					await load();
@@ -216,6 +225,84 @@ byId("sendSubmit").addEventListener("click", (event) =>
 		byId("sendForm").classList.add("hidden");
 		byId("sendResult").classList.remove("hidden");
 		for (const id of ["sendCode", "sendPassword", "sendTotpCode", "sendRecoveryCode"]) byId(id).value = "";
+	}),
+);
+
+function siteChecklist(containerId, emptyText) {
+	byId(containerId).innerHTML = state.sites.length
+		? state.sites
+				.map(
+					(site) =>
+						`<label class="check-row"><input type="checkbox" value="${escapeHtml(site.id)}"><span><strong>${escapeHtml(site.publicHost)}</strong><small class="muted">${escapeHtml(site.name)}</small></span></label>`,
+				)
+				.join("")
+		: `<p class="muted">${escapeHtml(emptyText)}</p>`;
+}
+
+byId("exportOpen").addEventListener("click", () => {
+	byId("exportForm").classList.remove("hidden");
+	byId("exportResult").classList.add("hidden");
+	byId("exportHistory").checked = false;
+	siteChecklist("exportSites", "There are no sites to export.");
+	openModal("export");
+});
+
+byId("exportSubmit").addEventListener("click", (event) =>
+	withButton(event.currentTarget, async () => {
+		const siteIds = [...byId("exportSites").querySelectorAll("input:checked")].map((input) => input.value);
+		if (!siteIds.length) throw new Error("Choose at least one site.");
+		const passphrase = byId("exportPassphrase").value;
+		if (passphrase.length < 12) throw new Error("The passphrase must have at least 12 characters.");
+		if (passphrase !== byId("exportPassphraseRepeat").value) throw new Error("The two passphrases are not the same.");
+		const response = await fetch(`${ADMIN_API}/export-file`, {
+			method: "POST",
+			headers: { ...mutationHeaders, "content-type": "application/json" },
+			body: JSON.stringify({ siteIds, includeHistory: byId("exportHistory").checked, passphrase, ...confirmation("export") }),
+		});
+		if (!response.ok) await fail(response);
+		const file = await response.blob();
+		const filename = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "burrowgate-sites.bgsites";
+		const link = document.createElement("a");
+		link.href = URL.createObjectURL(file);
+		link.download = filename;
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+		const historyRows = Number(response.headers.get("x-burrowgate-export-history-rows") ?? 0);
+		byId("exportSummary").textContent =
+			`Saved ${siteIds.length === 1 ? "1 site" : `${siteIds.length} sites`} to ${filename} (${formatBytes(file.size)}${historyRows ? `, ${historyRows.toLocaleString()} history rows` : ""}). Nothing changed on this BurrowGate.`;
+		byId("exportFingerprint").textContent = response.headers.get("x-burrowgate-export-fingerprint") ?? "";
+		byId("exportForm").classList.add("hidden");
+		byId("exportResult").classList.remove("hidden");
+		for (const id of ["exportPassphrase", "exportPassphraseRepeat", "exportPassword", "exportTotpCode", "exportRecoveryCode"]) byId(id).value = "";
+	}),
+);
+
+byId("importOpen").addEventListener("click", () => {
+	byId("importFile").value = "";
+	openModal("import");
+});
+
+byId("importSubmit").addEventListener("click", (event) =>
+	withButton(event.currentTarget, async () => {
+		const file = byId("importFile").files[0];
+		if (!file) throw new Error("Choose an export file.");
+		if (!byId("importPassphrase").value) throw new Error("Enter the passphrase of the file.");
+		const form = new FormData();
+		form.set("passphrase", byId("importPassphrase").value);
+		form.set("file", file);
+		const { offer } = await api("/import-file", { method: "POST", body: form });
+		closeModal("import");
+		await load();
+		const blocked = offer.manifest.conflicts.length;
+		showToast(
+			blocked
+				? "The file was read, but its sites cannot be imported yet. See the reasons at the top of this page."
+				: "The file was read. Review its sites at the top of this page.",
+			blocked ? "warn" : "ok",
+		);
+		document.getElementById("offerList").scrollIntoView({ behavior: "smooth", block: "start" });
 	}),
 );
 

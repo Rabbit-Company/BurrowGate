@@ -13,6 +13,7 @@ Each stream contains:
 - optional PROXY protocol client-address forwarding,
 - optional incoming PROXY v1/v2 from trusted load balancers on TCP.
 - an optional certificate for incoming TCP TLS termination,
+- an optional [tunnel](TUNNELS.md) to a forward host in a network that accepts no incoming connections, with speed limits in each direction,
 - monitoring-data retention from 1 to 365 days.
 
 TCP and UDP use separate operating-system port namespaces, so one stream may enable both on the same numeric port. Two streams cannot claim the same protocol and incoming port. TCP stream ports also cannot conflict with BurrowGate's HTTP or HTTPS listener.
@@ -76,6 +77,16 @@ Each stream can independently auto-ban a client IP that pushes more than a confi
 Both directions of traffic count toward the threshold, matching the existing live per-IP byte-rate tracking that feeds the `connection.bytes_per_second` protection field. Detection happens as bytes are already being forwarded, using a fixed-window counter kept separately from the WAF-facing counters described above, so it adds no extra I/O to the data path. Unlike the web bandwidth limit (see [BANDWIDTH.md](BANDWIDTH.md)), crossing the threshold both bans the IP (added to the stream's IP rules as a temporary `block`, the same mechanism managed stream-protection auto-bans use) and immediately closes the offending TCP connection or UDP peer session, since a single long-lived stream connection would otherwise keep flowing unchecked between admission checks.
 
 An auto-ban can also trigger a `stream_ip_banned` webhook naming the banned IP, configured on the **Notifications** dashboard. See [`docs/NOTIFICATIONS.md`](NOTIFICATIONS.md).
+
+## Speed limits
+
+A stream can also slow visitors down without banning them. The four values work like the [speed limits for sites](BANDWIDTH.md#speed-limits). There is a download and an upload speed for each visitor IP address, and a download and an upload speed for all visitors combined. They are in megabits per second and 0 means no limit. Download is traffic sent to the visitor and upload is traffic the visitor sends. Set them on the Streams dashboard's **Protection** tab, in the Bandwidth limit card.
+
+TCP connections are held back. BurrowGate stops reading from the sending side until the budget has recovered, so nothing is dropped. UDP cannot be slowed down, so datagrams over the limit are dropped. TCP and UDP are counted separately, like the bandwidth limit above, so a large TCP transfer does not cut off a game or a voice call on the same port. A visitor that uses both can reach the limit on each.
+
+All connections from one IP address share that visitor's budget, and IPv6 visitors are counted per /64 network. A visitor that matches an allow rule for an IP address or network is not limited. That is decided when a TCP connection or a UDP session starts.
+
+A changed limit applies at once and does not restart the listener. Budgets are kept in memory on each server, so in a cluster every node enforces the limit for the traffic it handles.
 
 ## Docker networking
 

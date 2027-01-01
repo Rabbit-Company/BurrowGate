@@ -97,6 +97,7 @@ describe("HTTP header and request-limit policies", () => {
 			protection: { mode: "monitor", rulesetId: "default", excludedRuleIds: [] },
 			banDurations: { low: 0, medium: 600, high: 3_600, critical: 86_400 },
 			bandwidthLimit: { enabled: false, maxBytes: 50 * 1_024 * 1_024, windowSeconds: 60, banSeconds: 3_600 },
+			speedLimit: { downloadMbps: 0, uploadMbps: 0, totalDownloadMbps: 0, totalUploadMbps: 0 },
 			bodyCapture,
 			headerCapture,
 			cors: {

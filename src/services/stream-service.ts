@@ -8,6 +8,7 @@ import { storedNetworkPrivacyPolicy } from "./network-privacy-service.ts";
 import { storedStreamCrowdSecPolicy } from "./crowdsec-policy-service.ts";
 import { streamHealthManager } from "./stream-health-service.ts";
 import { streamProxyManager } from "./stream-proxy-service.ts";
+import { tunnelRateMbps, tunnelService } from "./tunnel-service.ts";
 import { parseTrustedProxyCidrs } from "./incoming-proxy-protocol.ts";
 
 export interface StreamInput {
@@ -15,6 +16,9 @@ export interface StreamInput {
 	incomingPort?: unknown;
 	forwardHost?: unknown;
 	forwardPort?: unknown;
+	tunnelId?: unknown;
+	tunnelToHomeMbps?: unknown;
+	tunnelFromHomeMbps?: unknown;
 	tcpEnabled?: unknown;
 	udpEnabled?: unknown;
 	proxyProtocol?: unknown;
@@ -46,6 +50,9 @@ export const STREAM_RESTART_FIELDS = [
 	"incoming_port",
 	"forward_host",
 	"forward_port",
+	"tunnel_id",
+	"tunnel_to_home_bps",
+	"tunnel_from_home_bps",
 	"certificate_id",
 	"proxy_protocol",
 	"incoming_proxy_protocol",
@@ -56,6 +63,8 @@ export function streamRestartDiffers(a: StreamRecord, b: StreamRecord): boolean 
 	return STREAM_RESTART_FIELDS.some((field) => {
 		if (field === "incoming_proxy_protocol") return (a[field] ?? 0) !== (b[field] ?? 0);
 		if (field === "proxy_protocol_trusted_cidrs_json") return (a[field] || "[]") !== (b[field] || "[]");
+		if (field === "tunnel_id") return (a[field] ?? null) !== (b[field] ?? null);
+		if (field === "tunnel_to_home_bps" || field === "tunnel_from_home_bps") return Number(a[field] ?? 0) !== Number(b[field] ?? 0);
 		return a[field] !== b[field];
 	});
 }
@@ -159,6 +168,9 @@ export function streamView(stream: StreamRecord) {
 		incomingPort: Number(stream.incoming_port),
 		forwardHost: stream.forward_host,
 		forwardPort: Number(stream.forward_port),
+		tunnelId: stream.tunnel_id ?? null,
+		tunnelToHomeMbps: tunnelRateMbps(stream.tunnel_to_home_bps),
+		tunnelFromHomeMbps: tunnelRateMbps(stream.tunnel_from_home_bps),
 		tcpEnabled: stream.tcp_enabled === 1,
 		udpEnabled: stream.udp_enabled === 1,
 		proxyProtocol: stream.proxy_protocol ?? "disabled",
@@ -213,6 +225,7 @@ export async function buildStream(input: StreamInput, existing?: StreamRecord): 
 		incoming_port: incomingPort,
 		forward_host: forwardHost(input.forwardHost ?? existing?.forward_host),
 		forward_port: port(input.forwardPort ?? existing?.forward_port, "Forward port"),
+		...(await tunnelService.resolveAssignment(input, existing)),
 		tcp_enabled: tcpEnabled ? 1 : 0,
 		udp_enabled: udpEnabled ? 1 : 0,
 		proxy_protocol: proxyProtocol(input.proxyProtocol, existing?.proxy_protocol ?? "disabled", tcpEnabled),

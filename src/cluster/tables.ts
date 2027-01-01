@@ -7,6 +7,8 @@ export const CLUSTER_TABLES = [
 	"route_country_rules",
 	"route_asn_rules",
 	"dns_providers",
+	"tunnels",
+	"tunnel_settings",
 	"admin_sessions",
 	"access_sessions",
 	"certificates",
@@ -46,6 +48,7 @@ export const CLUSTER_LOCAL_COLUMNS: Record<string, string[]> = {
 	admin_webauthn_credentials: ["last_used_at", "sign_count", "updated_at"],
 	access_webauthn_credentials: ["last_used_at", "sign_count", "updated_at"],
 	crowdsec_settings: ["last_polled_at", "last_success_at", "last_poll_status", "last_poll_error", "last_decision_count"],
+	tunnels: ["speed_test_json", "speed_test_at"],
 	firewall_sync_providers: ["last_checked_at", "last_synced_at", "last_sync_status", "last_sync_error", "last_applied_count", "last_applied_hash"],
 };
 
@@ -58,6 +61,8 @@ export const CLUSTER_ENTITY_TABLES: Record<string, ClusterTable> = {
 	route_country_rule: "route_country_rules",
 	route_asn_rule: "route_asn_rules",
 	dns_provider: "dns_providers",
+	tunnel: "tunnels",
+	tunnel_settings: "tunnel_settings",
 	admin_session: "admin_sessions",
 	access_session: "access_sessions",
 	certificate: "certificates",

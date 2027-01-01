@@ -15,7 +15,9 @@ import { siteAdminPaths } from "../openapi/paths/site-admin.ts";
 import { metricsPaths } from "../openapi/paths/metrics.ts";
 import { identityPaths } from "../openapi/paths/identity.ts";
 import { siteMigrationPaths } from "../openapi/paths/site-migrations.ts";
+import { siteTemplatePaths, siteTemplateSchemas } from "../openapi/paths/site-templates.ts";
 import { monitoringPaths, monitoringSchemas } from "../openapi/monitoring.ts";
+import { tunnelPaths, tunnelSchemas } from "../openapi/tunnels.ts";
 import type { JsonSchema, PathItemObject } from "../openapi/types.ts";
 
 export interface OpenApiDocument {
@@ -41,6 +43,8 @@ const PATH_FRAGMENTS: Array<Record<string, PathItemObject>> = [
 	metricsPaths,
 	identityPaths,
 	siteMigrationPaths,
+	siteTemplatePaths,
+	tunnelPaths,
 ];
 
 const SCHEMA_FRAGMENTS: Array<Record<string, JsonSchema>> = [
@@ -51,6 +55,8 @@ const SCHEMA_FRAGMENTS: Array<Record<string, JsonSchema>> = [
 	siteAdminSchemas,
 	metricsSchemas,
 	identitySchemas,
+	siteTemplateSchemas,
+	tunnelSchemas,
 ];
 
 const BASE = "/_burrowgate/api/admin";

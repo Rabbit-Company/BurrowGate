@@ -19,7 +19,7 @@ import { recordStreamEvent, recordStreamTraffic } from "./stream-monitoring-serv
 import { registerTlsReloadHandler } from "./tls-listener-service.ts";
 import { openMetrics } from "./openmetrics-service.ts";
 import { resolveStreamProtectionPolicy } from "./stream-protection-policy-service.ts";
-import { resolveStreamBandwidthPolicy, type StreamBandwidthLimitPolicy } from "./stream-bandwidth-policy-service.ts";
+import { resolveStreamBandwidthPolicy, resolveStreamSpeedLimit, type StreamBandwidthLimitPolicy } from "./stream-bandwidth-policy-service.ts";
 import { inspectStreamConnection, streamDecodeConfigFor, streamDecodeProtocols, type StreamRuleFieldValue } from "./stream-protection-service.ts";
 import { streamProtocolDecoder } from "./stream-protocol-decoders/index.ts";
 import { proxyProtocolDatagram, proxyProtocolHeader } from "./stream-proxy-protocol.ts";
@@ -38,6 +38,9 @@ import {
 } from "./stream-connection-tracker.ts";
 import { STREAM_RULESET_LIMITS } from "./stream-ruleset-format.ts";
 import { evaluateNetworkPrivacy, identifyNetworkPrivacy, networkPrivacyCategoryLabel, storedNetworkPrivacyPolicy } from "./network-privacy-service.ts";
+import { tunnelService } from "./tunnel-service.ts";
+import { paceDelay, speedLimitersFor } from "./speed-limit-service.ts";
+import { allowDatagram } from "../tunnel/throttle.ts";
 
 type TcpSocket = Bun.Socket<TcpConnection>;
 
@@ -76,6 +79,10 @@ interface TcpConnection {
 	protectionDecodeAwaitingVerdict: boolean;
 	/** Username extracted by a protocol decoder (e.g. Minecraft login-start), once known. */
 	username: string | null;
+	/** True when an IP allow rule matched, which exempts the connection from speed limits. */
+	speedExempt?: boolean;
+	/** Pending resume of the sending side after it used up its speed limit, per direction. */
+	throttleTimers?: { upstream: ReturnType<typeof setTimeout> | null; client: ReturnType<typeof setTimeout> | null };
 }
 
 interface TcpRuntime {
@@ -83,6 +90,11 @@ interface TcpRuntime {
 	fingerprint: string;
 	listener: Bun.TCPSocketListener<TcpConnection>;
 	ingress?: ProxyProtocolIngress;
+}
+
+interface UdpUpstream {
+	send(data: Uint8Array): boolean;
+	close(): void;
 }
 
 interface UdpPeer {
@@ -97,10 +109,11 @@ interface UdpPeer {
 	lastActivityAt: number;
 	clientToUpstreamBytes: number;
 	upstreamToClientBytes: number;
-	upstream: Bun.udp.ConnectedSocket<"buffer">;
+	upstream: UdpUpstream;
 	pendingUpstream: UdpPendingDatagram[];
 	closed: boolean;
 	amplificationThrottled: boolean;
+	speedExempt?: boolean;
 }
 
 interface UdpPendingDatagram {
@@ -232,11 +245,22 @@ function tcpFingerprint(record: StreamRecord): string {
 		record.proxy_protocol,
 		record.incoming_proxy_protocol ?? 0,
 		record.proxy_protocol_trusted_cidrs_json ?? "[]",
+		record.tunnel_id ?? null,
+		Number(record.tunnel_to_home_bps ?? 0),
+		Number(record.tunnel_from_home_bps ?? 0),
 	]);
 }
 
 function udpFingerprint(record: StreamRecord): string {
-	return JSON.stringify([record.incoming_port, record.forward_host, record.forward_port, record.proxy_protocol]);
+	return JSON.stringify([
+		record.incoming_port,
+		record.forward_host,
+		record.forward_port,
+		record.proxy_protocol,
+		record.tunnel_id ?? null,
+		Number(record.tunnel_to_home_bps ?? 0),
+		Number(record.tunnel_from_home_bps ?? 0),
+	]);
 }
 
 function udpPeerKey(address: string, port: number): string {
@@ -560,6 +584,32 @@ export class StreamProxyManager {
 		}
 		this.recordTcpBytes(connection, direction, written);
 		if (written < data.byteLength) this.queueTcp(connection, direction, data.subarray(written));
+		this.throttleTcp(connection, direction, data.byteLength);
+	}
+
+	private throttleTcp(connection: TcpConnection, direction: "upstream" | "client", bytes: number): void {
+		if (connection.closed || connection.speedExempt) return;
+		const record = this.tcpRuntimes.get(connection.record.id)?.record ?? connection.record;
+		const speed = speedLimitersFor(resolveStreamSpeedLimit(record, "tcp"), connection.clientIp);
+		if (!speed) return;
+		const wait = paceDelay(direction === "upstream" ? speed.upload : speed.download, bytes);
+		if (wait <= 0) return;
+		const timers = (connection.throttleTimers ??= { upstream: null, client: null });
+		if (timers[direction]) clearTimeout(timers[direction]);
+		(direction === "upstream" ? connection.client : connection.upstream)?.pause();
+		timers[direction] = setTimeout(() => {
+			timers[direction] = null;
+			if (connection.closed) return;
+			const queue = direction === "upstream" ? connection.toUpstream : connection.toClient;
+			if (queue.length === 0) (direction === "upstream" ? connection.client : connection.upstream)?.resume();
+		}, wait);
+	}
+
+	private allowUdp(runtime: UdpRuntime, peer: UdpPeer, direction: "upstream" | "client", bytes: number): boolean {
+		if (peer.speedExempt) return true;
+		const speed = speedLimitersFor(resolveStreamSpeedLimit(runtime.record, "udp"), peer.clientIp);
+		if (!speed) return true;
+		return allowDatagram(direction === "upstream" ? speed.upload : speed.download, bytes);
 	}
 
 	private flushTcp(connection: TcpConnection, direction: "upstream" | "client"): void {
@@ -588,7 +638,7 @@ export class StreamProxyManager {
 			}
 			queue.shift();
 		}
-		(direction === "upstream" ? connection.client : connection.upstream)?.resume();
+		if (!connection.throttleTimers?.[direction]) (direction === "upstream" ? connection.client : connection.upstream)?.resume();
 	}
 
 	private finishTcp(connection: TcpConnection, reason: string, error?: Error): void {
@@ -599,6 +649,8 @@ export class StreamProxyManager {
 			connection.protectionDecodeTimer = null;
 		}
 		this.tcpConnections.delete(connection.id);
+		if (connection.throttleTimers?.upstream) clearTimeout(connection.throttleTimers.upstream);
+		if (connection.throttleTimers?.client) clearTimeout(connection.throttleTimers.client);
 		connection.client.terminate();
 		connection.upstream?.terminate();
 		const durationMs = Date.now() - connection.openedAt;
@@ -663,6 +715,7 @@ export class StreamProxyManager {
 		}
 		if (connection.closed) return;
 		let blockedReason: string | null = decision?.action === "block" ? (decision.reason ?? "Blocked by network rule") : null;
+		connection.speedExempt = decision?.action === "allow" && decision.source === "ip-rule";
 		let crowdSec: CrowdSecEvaluation | null = null;
 		if (!blockedReason && decision) {
 			blockedReason = privacyBlockedReason(streamPrivacyEvaluation(record, connection.clientIp, decision).blockedCategory);
@@ -895,9 +948,12 @@ export class StreamProxyManager {
 				});
 				connection.proxyHeaderOffset = 0;
 			}
-			const upstream = await connect({
-				hostname: connection.record.forward_host,
-				port: connection.record.forward_port,
+			const tunnelTarget = tunnelService.streamTarget(connection.record);
+			const destination = tunnelTarget
+				? ({ unix: tunnelService.gateway.socketPath(tunnelTarget) } as unknown as { hostname: string; port: number })
+				: { hostname: connection.record.forward_host, port: connection.record.forward_port };
+			const upstream = await (tunnelTarget ? (options: Bun.TCPSocketConnectOptions<TcpConnection>) => Bun.connect(options) : connect)({
+				...destination,
 				data: connection,
 				allowHalfOpen: true,
 				socket: {
@@ -1042,7 +1098,7 @@ export class StreamProxyManager {
 		}
 		this.tcpRuntimes.set(record.id, { record, fingerprint: tcpFingerprint(record), listener, ingress });
 		Logger.info(
-			`TCP stream listening on ${config.host}:${record.incoming_port} -> ${record.forward_host}:${record.forward_port}${tls ? " with TLS termination" : ""}`,
+			`TCP stream listening on ${config.host}:${record.incoming_port} -> ${record.forward_host}:${record.forward_port}${record.tunnel_id ? " through a tunnel" : ""}${tls ? " with TLS termination" : ""}`,
 		);
 	}
 
@@ -1092,32 +1148,48 @@ export class StreamProxyManager {
 		const udpSocket = this.dependencies.udpSocket ?? Bun.udpSocket;
 		const id = randomId("stream_peer");
 		let peer!: UdpPeer;
-		const upstream = await udpSocket({
-			binaryType: "buffer",
-			connect: { hostname: runtime.forwardAddress, port: runtime.record.forward_port },
-			socket: {
-				data: (_socket, data, _port, _address, flags) => {
-					try {
-						if (!peer || peer.closed || runtime.closed) return;
-						peer.lastActivityAt = Date.now();
-						if (flags.truncated) return this.closeUdpPeer(runtime, peer, "truncated upstream datagram", new Error("UDP datagram was truncated"));
-						if (this.isAmplificationThrottled(runtime, peer, data.byteLength)) return;
-						const sent = runtime.socket.send(data, peer.clientPort, peer.clientIp);
-						if (sent) this.recordUdpBytes(runtime, peer, "client", data.byteLength);
-						else if (runtime.pendingReplies.length < config.streams.maxPendingDatagrams) runtime.pendingReplies.push({ peer, data: copyChunk(data) });
-						else this.closeUdpPeer(runtime, peer, "UDP reply queue exceeded", new Error("UDP reply queue limit exceeded"));
-					} catch (error) {
-						Logger.error(`Unable to handle upstream UDP datagram for stream ${runtime.record.id}`, { error });
-					}
+		const onUpstreamData = (data: Buffer, truncated: boolean): void => {
+			try {
+				if (!peer || peer.closed || runtime.closed) return;
+				peer.lastActivityAt = Date.now();
+				if (truncated) return this.closeUdpPeer(runtime, peer, "truncated upstream datagram", new Error("UDP datagram was truncated"));
+				if (this.isAmplificationThrottled(runtime, peer, data.byteLength)) return;
+				if (!this.allowUdp(runtime, peer, "client", data.byteLength)) return;
+				const sent = runtime.socket.send(data, peer.clientPort, peer.clientIp);
+				if (sent) this.recordUdpBytes(runtime, peer, "client", data.byteLength);
+				else if (runtime.pendingReplies.length < config.streams.maxPendingDatagrams) runtime.pendingReplies.push({ peer, data: copyChunk(data) });
+				else this.closeUdpPeer(runtime, peer, "UDP reply queue exceeded", new Error("UDP reply queue limit exceeded"));
+			} catch (error) {
+				Logger.error(`Unable to handle upstream UDP datagram for stream ${runtime.record.id}`, { error });
+			}
+		};
+		const onUpstreamError = (error: Error): void => {
+			if (peer) this.closeUdpPeer(runtime, peer, "upstream UDP error", error);
+		};
+		const tunnelTarget = tunnelService.streamTarget(runtime.record);
+		let upstream: UdpUpstream;
+		if (tunnelTarget) {
+			const flow = await tunnelService.gateway.openUdpFlow(tunnelTarget, { data: (payload) => onUpstreamData(payload, false), error: onUpstreamError });
+			upstream = {
+				send: (data) => {
+					flow.send(data);
+					return true;
 				},
-				drain: () => {
-					if (peer) this.flushUdpUpstream(runtime, peer);
+				close: () => flow.close(),
+			};
+		} else {
+			upstream = await udpSocket({
+				binaryType: "buffer",
+				connect: { hostname: runtime.forwardAddress, port: runtime.record.forward_port },
+				socket: {
+					data: (_socket, data, _port, _address, flags) => onUpstreamData(data, flags.truncated),
+					drain: () => {
+						if (peer) this.flushUdpUpstream(runtime, peer);
+					},
+					error: (_socket, error) => onUpstreamError(error),
 				},
-				error: (_socket, error) => {
-					if (peer) this.closeUdpPeer(runtime, peer, "upstream UDP error", error);
-				},
-			},
-		});
+			});
+		}
 		if (runtime.closed) {
 			upstream.close();
 			throw new Error("UDP stream was closed while creating a peer");
@@ -1231,12 +1303,14 @@ export class StreamProxyManager {
 	private async handleUdpData(runtime: UdpRuntime, data: Uint8Array, clientPort: number, clientIp: string, truncated: boolean): Promise<void> {
 		try {
 			const key = udpPeerKey(clientIp, clientPort);
+			let speedExempt = false;
 			if (!runtime.peers.has(key) && !runtime.pendingPeers.has(key)) {
 				recordStreamConnectionAttempt(runtime.record.id, clientIp);
 				let blockedReason: string | null = null;
 				let crowdSec: CrowdSecEvaluation | null = null;
 				try {
 					const decision = await evaluateStreamIp(runtime.record, clientIp);
+					speedExempt = decision.action === "allow" && decision.source === "ip-rule";
 					if (decision.action === "block") blockedReason = decision.reason ?? "Blocked by network rule";
 					else blockedReason = privacyBlockedReason(streamPrivacyEvaluation(runtime.record, clientIp, decision).blockedCategory);
 					if (!blockedReason) {
@@ -1317,8 +1391,10 @@ export class StreamProxyManager {
 			}
 			const peer = await this.udpPeer(runtime, clientIp, clientPort);
 			if (peer.closed) return;
+			if (speedExempt) peer.speedExempt = true;
 			peer.lastActivityAt = Date.now();
 			if (truncated) return this.closeUdpPeer(runtime, peer, "truncated client datagram", new Error("UDP datagram was truncated"));
+			if (!this.allowUdp(runtime, peer, "upstream", data.byteLength)) return;
 			const datagram = this.udpUpstreamDatagram(runtime, data, clientIp, clientPort);
 			const sent = peer.upstream.send(datagram.wireData);
 			if (sent) this.recordUdpBytes(runtime, peer, "upstream", datagram.payloadBytes);
@@ -1409,7 +1485,7 @@ export class StreamProxyManager {
 
 	private async startUdp(record: StreamRecord): Promise<void> {
 		const resolveHost = this.dependencies.resolveHost ?? (async (hostname) => (await lookup(hostname)).address);
-		const forwardAddress = await resolveHost(record.forward_host);
+		const forwardAddress = record.tunnel_id ? record.forward_host : await resolveHost(record.forward_host);
 		const udpSocket = this.dependencies.udpSocket ?? Bun.udpSocket;
 		let runtime!: UdpRuntime;
 		const socket = await udpSocket({
@@ -1445,7 +1521,9 @@ export class StreamProxyManager {
 			closed: false,
 		};
 		this.udpRuntimes.set(record.id, runtime);
-		Logger.info(`UDP stream listening on ${config.host}:${record.incoming_port} -> ${forwardAddress}:${record.forward_port}`);
+		Logger.info(
+			`UDP stream listening on ${config.host}:${record.incoming_port} -> ${forwardAddress}:${record.forward_port}${record.tunnel_id ? " through a tunnel" : ""}`,
+		);
 	}
 
 	private stopUdp(streamId: string, reason: string): void {

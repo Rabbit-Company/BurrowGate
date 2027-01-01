@@ -93,6 +93,11 @@ async function apply(refresh: ClusterRefresh): Promise<void> {
 			.then(async ({ crowdSecService }) => await crowdSecService.reload())
 			.catch((error) => report(error, "failed to reload CrowdSec after a change from another server"));
 	}
+	if (changed("tunnels", "tunnel_settings")) {
+		await import("../services/tunnel-service.ts")
+			.then(async ({ tunnelService }) => await tunnelService.reload())
+			.catch((error) => report(error, "failed to reload tunnels after a change from another server"));
+	}
 	if (refresh.everything) await refreshAllStreams(loaded).catch((error) => report(error, "failed to refresh streams after loading a full copy"));
 	else if (refresh.streams.size > 0) await refreshStreams(loaded, refresh.streams);
 }

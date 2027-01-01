@@ -167,6 +167,9 @@ export interface SiteOriginRecord {
 	mtls_certificate_pem: string | null;
 	mtls_encrypted_private_key: string | null;
 	mtls_ca_pem: string | null;
+	tunnel_id?: string | null;
+	tunnel_to_home_bps?: number;
+	tunnel_from_home_bps?: number;
 	created_at: number;
 	updated_at: number;
 }
@@ -491,6 +494,9 @@ export interface StreamRecord {
 	incoming_port: number;
 	forward_host: string;
 	forward_port: number;
+	tunnel_id?: string | null;
+	tunnel_to_home_bps?: number;
+	tunnel_from_home_bps?: number;
 	tcp_enabled: number;
 	udp_enabled: number;
 	proxy_protocol: StreamProxyProtocol;
@@ -846,6 +852,47 @@ export interface AdminAuditLogRecord {
 }
 
 export type DnsProviderType = "rfc2136";
+
+export interface TunnelRecord {
+	id: string;
+	name: string;
+	token_hash: string;
+	enabled: number;
+	to_home_bps: number;
+	from_home_bps: number;
+	addresses_json: string;
+	speed_test_json: string | null;
+	speed_test_at: number | null;
+	created_at: number;
+	updated_at: number;
+}
+
+export interface TunnelSettingsRecord {
+	id: string;
+	certificate_pem: string;
+	encrypted_private_key: string;
+	fingerprint: string;
+	created_at: number;
+}
+
+export interface TunnelBandwidthMinuteRecord {
+	tunnel_id: string;
+	bucket_start: number;
+	route_key: string;
+	protocol: "tcp" | "udp";
+	to_home_bytes: number;
+	from_home_bytes: number;
+}
+
+export interface TunnelLinkMinuteRecord {
+	tunnel_id: string;
+	bucket_start: number;
+	rtt_sum_us: number;
+	rtt_samples: number;
+	udp_probes_sent: number;
+	udp_probes_lost: number;
+	disconnects: number;
+}
 
 export interface DnsProviderRecord {
 	id: string;

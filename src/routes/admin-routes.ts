@@ -102,7 +102,8 @@ import {
 	updateAccessUser,
 } from "../services/access-list-service.ts";
 import { siteSsoSettingsView, updateSiteSsoSettings } from "../services/access-sso-service.ts";
-import type { DefaultNetworkAction, IpRuleAction, SiteRecord } from "../types.ts";
+import type { DefaultNetworkAction, IpRuleAction, SiteOriginRecord, SiteRecord } from "../types.ts";
+import { tunnelRateBps } from "../services/tunnel-service.ts";
 import { adminPage, loginPage, totpRecoveryCodesPage, twoFactorEnrollPage, twoFactorVerifyPage } from "../ui/admin-page.ts";
 import { serializeCookie } from "../utils/cookies.ts";
 import { randomId, sha256Hex } from "../utils/crypto.ts";
@@ -368,6 +369,37 @@ function boundedAdminUsername(value: unknown): string {
 		.trim()
 		.toLowerCase()
 		.slice(0, 128);
+}
+
+function sameOriginTarget(requested: unknown, stored: string | null): boolean {
+	const value = String(requested ?? "").trim();
+	if (value === (stored ?? "")) return true;
+	try {
+		return new URL(value).href === new URL(stored ?? "").href;
+	} catch {
+		return false;
+	}
+}
+
+function originTunnelChangeDenied(
+	user: AuthenticatedAdmin,
+	existing: SiteOriginRecord,
+	input: { tunnelId?: unknown; tunnelToHomeMbps?: unknown; tunnelFromHomeMbps?: unknown; originUrl?: unknown },
+): Response | null {
+	if (isAdministrator(user)) return null;
+	if (input.tunnelId !== undefined && String(input.tunnelId ?? "").trim() !== (existing.tunnel_id ?? "")) {
+		return jsonResponse({ error: "Only administrators can change which tunnel an origin uses" }, 403);
+	}
+	if (!existing.tunnel_id) return null;
+	if (input.originUrl !== undefined && !sameOriginTarget(input.originUrl, existing.origin_url)) {
+		return jsonResponse({ error: "Only administrators can change where an origin on a tunnel points" }, 403);
+	}
+	const toHome = tunnelRateBps(input.tunnelToHomeMbps, Number(existing.tunnel_to_home_bps ?? 0), "The speed limit towards home");
+	const fromHome = tunnelRateBps(input.tunnelFromHomeMbps, Number(existing.tunnel_from_home_bps ?? 0), "The speed limit from home");
+	if (toHome !== Number(existing.tunnel_to_home_bps ?? 0) || fromHome !== Number(existing.tunnel_from_home_bps ?? 0)) {
+		return jsonResponse({ error: "Only administrators can change the speed limits of an origin on a tunnel" }, 403);
+	}
+	return null;
 }
 
 export function registerAdminRoutes(app: Web<any>): void {
@@ -853,7 +885,11 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
-			const { site, pendingChange } = await updateSite(ctx.params.id, await parseSiteInput(ctx.req), user.username);
+			const siteInput = await parseSiteInput(ctx.req);
+			const primary = isAdministrator(user) ? null : await repository.primaryOrigin(ctx.params.id);
+			const tunnelDenied = primary ? originTunnelChangeDenied(user, primary, siteInput) : null;
+			if (tunnelDenied) return tunnelDenied;
+			const { site, pendingChange } = await updateSite(ctx.params.id, siteInput, user.username);
 			await loadBalancer.refreshSite(site.id);
 			await originHealthManager.refreshSite(site.id);
 			if (!pendingChange) await requestTlsReload();
@@ -1128,7 +1164,11 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
-			const origin = await createOrigin(ctx.params.id, await parseOriginInput(ctx.req));
+			const originInput = await parseOriginInput(ctx.req);
+			if (originInput.tunnelId && !isAdministrator(user)) {
+				return jsonResponse({ error: "Only administrators can choose which tunnel an origin uses" }, 403);
+			}
+			const origin = await createOrigin(ctx.params.id, originInput);
 			staticAssetCache.purge({ siteId: ctx.params.id });
 			await loadBalancer.refreshSite(ctx.params.id);
 			await originHealthManager.refreshSite(ctx.params.id);
@@ -1160,7 +1200,10 @@ export function registerAdminRoutes(app: Web<any>): void {
 			if (denied) return denied;
 			const forwarded = await forwardToLeaderIfFollower(ctx.req);
 			if (forwarded) return forwarded;
-			const origin = await updateOrigin(existing.site_id, ctx.params.id, await parseOriginInput(ctx.req));
+			const originInput = await parseOriginInput(ctx.req);
+			const tunnelDenied = originTunnelChangeDenied(user, existing, originInput);
+			if (tunnelDenied) return tunnelDenied;
+			const origin = await updateOrigin(existing.site_id, ctx.params.id, originInput);
 			staticAssetCache.purge({ siteId: existing.site_id });
 			await loadBalancer.refreshSite(existing.site_id);
 			await originHealthManager.refreshSite(existing.site_id);

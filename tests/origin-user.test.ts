@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { signOriginUser } from "../packages/burrowgate-auth/src/mod.ts";
 import { proxyRequest } from "../src/services/proxy-service.ts";
 import type { ResolvedHttpPolicy } from "../src/services/http-policy-service.ts";
+import { unlimitedSpeedLimitPolicy } from "../src/services/speed-limit-service.ts";
 import type { SiteRecord } from "../src/types.ts";
 
 const secret = "origin-user-signing-secret-that-is-at-least-32-characters";
@@ -54,6 +55,7 @@ function basePolicy(): ResolvedHttpPolicy {
 		protection: { mode: "disabled", rulesetId: "default", excludedRuleIds: [] },
 		banDurations: { low: 0, medium: 600, high: 3_600, critical: 86_400 },
 		bandwidthLimit: { enabled: false, maxBytes: 50 * 1_024 * 1_024, windowSeconds: 60, banSeconds: 3_600, scopeId: "site-origin-user-test" },
+		speedLimit: unlimitedSpeedLimitPolicy(),
 		bodyCapture: { mode: "disabled", maxRequestBytes: 4_096, maxResponseBytes: 4_096, expiresAt: null, contentTypes: ["*"] },
 		headerCapture: { mode: "disabled", redactAuthHeaders: true, redactedHeaders: [], expiresAt: null },
 		cors: {

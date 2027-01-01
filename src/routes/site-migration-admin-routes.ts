@@ -1,5 +1,6 @@
 import type { Web } from "@rabbit-company/web";
 import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
+import { config } from "../config.ts";
 import { repository } from "../db/repository.ts";
 import { Logger } from "../logger.ts";
 import { recordAdminAudit } from "../services/admin-audit-service.ts";
@@ -13,6 +14,8 @@ import {
 	confirmMigrationAdministrator,
 	createMigrationRequest,
 	offerView,
+	exportSitesToFile,
+	importSitesFromFile,
 	receiveOffer,
 	rejectOffer,
 	requestView,
@@ -146,6 +149,67 @@ export function registerSiteMigrationAdminRoutes(app: Web<any>): void {
 			return jsonResponse(sent);
 		} catch (error) {
 			return failure(error, "Unable to send the sites");
+		}
+	});
+
+	// The file leaves as the response body, so it goes to the browser that asked and is never written to disk here.
+	app.post("/_burrowgate/api/admin/site-migrations/export-file", async (ctx) => {
+		const guarded = await writeGuard(ctx.req);
+		if (guarded instanceof Response) return guarded;
+		const forwarded = await forwardToLeaderIfFollower(ctx.req, LONG_FORWARD_TIMEOUT_MS);
+		if (forwarded) return forwarded;
+		try {
+			const body = await confirmation(ctx, guarded.user);
+			const siteIds = Array.isArray(body.siteIds) ? body.siteIds.map(String) : [];
+			const exported = await exportSitesToFile(siteIds, body.includeHistory === true, body.passphrase);
+			await recordAdminAudit({
+				actor: guarded.user,
+				action: "site_migration.export_file",
+				resourceType: "site",
+				resourceId: exported.sites.map((site) => site.id).join(","),
+				summary: `Exported ${exported.sites.map((site) => site.publicHost).join(", ")} to a file`,
+				detail: { bytes: exported.file.byteLength, historyRows: exported.historyRows, fingerprint: exported.fingerprint },
+				ip: getClientIp(ctx) ?? "unknown",
+			});
+			return new Response(exported.file as Uint8Array<ArrayBuffer>, {
+				headers: {
+					"content-type": "application/octet-stream",
+					"content-disposition": `attachment; filename="${exported.filename}"`,
+					"cache-control": "no-store",
+					"x-burrowgate-export-fingerprint": exported.fingerprint,
+					"x-burrowgate-export-history-rows": String(exported.historyRows),
+				},
+			});
+		} catch (error) {
+			return failure(error, "Unable to export the sites");
+		}
+	});
+
+	app.post("/_burrowgate/api/admin/site-migrations/import-file", async (ctx) => {
+		const guarded = await writeGuard(ctx.req);
+		if (guarded instanceof Response) return guarded;
+		const forwarded = await forwardToLeaderIfFollower(ctx.req, LONG_FORWARD_TIMEOUT_MS);
+		if (forwarded) return forwarded;
+		try {
+			const declared = Number(ctx.req.headers.get("content-length") ?? Number.NaN);
+			if (!Number.isFinite(declared)) return jsonResponse({ error: "The upload does not say how large it is" }, 411);
+			if (declared > config.siteMigration.maxBundleBytes) return jsonResponse({ error: "The file is larger than this BurrowGate accepts" }, 413);
+			const form = await ctx.req.formData().catch(() => null);
+			if (!form) return jsonResponse({ error: "The upload must be a form with the file and its passphrase" }, 400);
+			const file = form.get("file");
+			if (!(file instanceof Blob)) return jsonResponse({ error: "Choose an export file" }, 400);
+			const { offer, manifest } = await importSitesFromFile(new Uint8Array(await file.arrayBuffer()), form.get("passphrase"), getClientIp(ctx) ?? "unknown");
+			await recordAdminAudit({
+				actor: guarded.user,
+				action: "site_migration.import_file",
+				resourceType: "site_migration_offer",
+				resourceId: offer.id,
+				summary: `Read an export file with ${manifest.sites.map((site) => site.publicHost).join(", ")}`,
+				ip: getClientIp(ctx) ?? "unknown",
+			});
+			return jsonResponse({ offer: offerView(offer) }, 201);
+		} catch (error) {
+			return failure(error, "Unable to read the export file");
 		}
 	});
 

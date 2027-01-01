@@ -6,6 +6,8 @@ import { siteErrorResponse } from "./error-response-service.ts";
 import { applyCorsResponseHeaders, applyHeaderPolicy, type ResolvedHttpPolicy } from "./http-policy-service.ts";
 import { meteredBody, recordBandwidth, type BandwidthContext } from "./bandwidth-service.ts";
 import { recordBandwidthLimitBytes } from "./bandwidth-limit-service.ts";
+import { pacedResponseBody } from "./transfer-timeout-service.ts";
+import type { SpeedLimiters } from "./speed-limit-service.ts";
 
 const RANGE_PATTERN = /^bytes=(\d*)-(\d*)$/;
 
@@ -82,6 +84,7 @@ export async function serveStaticOrigin(
 	ip: string,
 	countryCode: string | null,
 	httpPolicy: ResolvedHttpPolicy,
+	speed: SpeedLimiters | null = null,
 ): Promise<Response> {
 	if (!["GET", "HEAD"].includes(request.method)) {
 		return siteErrorResponse(site, request, {
@@ -177,5 +180,8 @@ export async function serveStaticOrigin(
 		},
 	);
 
-	return new Response(responseBody, { status, headers });
+	return new Response(pacedResponseBody(responseBody, speed?.download, { siteId: site.id, siteName: site.name, method: request.method, path: url.pathname }), {
+		status,
+		headers,
+	});
 }

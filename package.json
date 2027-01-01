@@ -1,6 +1,6 @@
 {
 	"name": "burrowgate",
-	"version": "1.59.0",
+	"version": "1.60.0",
 	"private": true,
 	"type": "module",
 	"description": "Self-hosted reverse proxy with route policies, GeoIP, rate limiting, managed WAF, browser challenges, TLS termination, and traffic monitoring.",
@@ -8,6 +8,8 @@
 	"scripts": {
 		"dev": "bun --watch src/index.ts",
 		"start": "bun src/index.ts",
+		"agent": "bun src/agent.ts",
+		"build:agent": "bun build src/agent.ts --compile --minify --outfile dist/burrowgate-agent",
 		"test": "bun test",
 		"typecheck": "bun check",
 		"format": "bun fmt",

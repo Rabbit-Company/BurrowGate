@@ -4,11 +4,15 @@ import { stopLegacyClusterMigration } from "../cluster/legacy.ts";
 import { clusterRuntime } from "../cluster/runtime.ts";
 import { flushStreamMonitoring } from "./stream-monitoring-service.ts";
 import { dailyFileLogs } from "./daily-file-log-service.ts";
+import { tunnelService } from "./tunnel-service.ts";
 
 let shuttingDown = false;
 
 async function flushPendingMonitoringData(timeoutMs = 3_000): Promise<void> {
-	await Promise.race([Promise.allSettled([flushStreamMonitoring(), flushBandwidthMetrics()]), new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+	await Promise.race([
+		Promise.allSettled([flushStreamMonitoring(), flushBandwidthMetrics(), tunnelService.stop()]),
+		new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+	]);
 }
 
 export const processLifecycle = {

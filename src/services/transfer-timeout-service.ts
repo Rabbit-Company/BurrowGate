@@ -1,6 +1,8 @@
 import { config } from "../config.ts";
 import { Logger } from "../logger.ts";
-import type { ConnectionControl } from "./connection-control-service.ts";
+import { currentConnectionControl, type ConnectionControl } from "./connection-control-service.ts";
+import { paceDelay, paceSliceBytes, paceWait } from "./speed-limit-service.ts";
+import type { RateLimiter } from "../tunnel/throttle.ts";
 
 export class RequestBodyTimeoutError extends Error {
 	constructor() {
@@ -20,11 +22,12 @@ export class RequestBodyIncompleteError extends Error {
 }
 
 export class UploadDeadline {
-	private readonly startedAt = Date.now();
+	private startedAt = Date.now();
 	private lastActivityAt = this.startedAt;
 	private receivedBytes = 0;
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private finished = false;
+	private pausedAt: number | null = null;
 
 	constructor(private readonly onExpire: () => void) {
 		this.arm();
@@ -43,8 +46,27 @@ export class UploadDeadline {
 		this.timer = null;
 	}
 
+	pause(): void {
+		if (this.finished || this.pausedAt !== null) return;
+		this.pausedAt = Date.now();
+		if (this.timer) clearTimeout(this.timer);
+		this.timer = null;
+	}
+
+	resume(): void {
+		if (this.pausedAt === null) return;
+		const pausedMs = Date.now() - this.pausedAt;
+		this.pausedAt = null;
+		if (this.finished) return;
+		this.startedAt += pausedMs;
+		this.lastActivityAt += pausedMs;
+		this.arm();
+	}
+
 	private arm(): void {
 		if (this.timer) clearTimeout(this.timer);
+		this.timer = null;
+		if (this.pausedAt !== null) return;
 		const idleDeadline = this.lastActivityAt + config.client.timeoutMs;
 		const rateDeadline = this.startedAt + config.client.timeoutMs + (this.receivedBytes * 1_000) / config.client.minRateBytesPerSecond;
 		this.timer = setTimeout(
@@ -109,6 +131,7 @@ export interface GuardedBodyContext {
 	abortOrigin: (reason: unknown) => void;
 	originIdleMs: number;
 	describe: Record<string, unknown>;
+	limiters?: readonly RateLimiter[];
 }
 
 export function guardResponseBody(body: ReadableStream<Uint8Array>, context: GuardedBodyContext): ReadableStream<Uint8Array> {
@@ -117,6 +140,8 @@ export function guardResponseBody(body: ReadableStream<Uint8Array>, context: Gua
 	let clientTimer: ReturnType<typeof setTimeout> | null = null;
 	let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
 	let closing = false;
+	let pending: Uint8Array | null = null;
+	const limiters = context.limiters ?? [];
 	const clearTimers = () => {
 		if (originTimer) clearTimeout(originTimer);
 		if (clientTimer) clearTimeout(clientTimer);
@@ -140,36 +165,53 @@ export function guardResponseBody(body: ReadableStream<Uint8Array>, context: Gua
 				if (clientTimer) clearTimeout(clientTimer);
 				clientTimer = null;
 				if (closing) return await never();
-				originTimer = setTimeout(() => {
-					Logger.warn("Origin stopped sending the response body; closing the connection", { ...context.describe, idleMs: context.originIdleMs });
-					closeConnection(new DOMException("The origin stopped sending the response body", "TimeoutError"));
-				}, context.originIdleMs);
-				originTimer.unref?.();
-				let result: Awaited<ReturnType<typeof reader.read>>;
-				try {
-					result = await reader.read();
-				} catch (error) {
-					if (!closing) {
-						Logger.warn("Origin response body failed; closing the connection", { ...context.describe, error });
-						closeConnection(error);
+				if (!pending) {
+					originTimer = setTimeout(() => {
+						Logger.warn("Origin stopped sending the response body; closing the connection", { ...context.describe, idleMs: context.originIdleMs });
+						closeConnection(new DOMException("The origin stopped sending the response body", "TimeoutError"));
+					}, context.originIdleMs);
+					originTimer.unref?.();
+					let result: Awaited<ReturnType<typeof reader.read>>;
+					try {
+						result = await reader.read();
+					} catch (error) {
+						if (!closing) {
+							Logger.warn("Origin response body failed; closing the connection", { ...context.describe, error });
+							closeConnection(error);
+						}
+						return await never();
+					} finally {
+						if (originTimer) clearTimeout(originTimer);
+						originTimer = null;
 					}
-					return await never();
-				} finally {
-					if (originTimer) clearTimeout(originTimer);
-					originTimer = null;
+					if (closing) return await never();
+					if (result.done) {
+						controller.close();
+						return;
+					}
+					pending = result.value;
 				}
-				if (closing) return await never();
-				if (result.done) {
-					controller.close();
-					return;
+				let chunk: Uint8Array = pending;
+				pending = null;
+				if (limiters.length > 0) {
+					const sliceBytes = paceSliceBytes(limiters);
+					if (chunk.byteLength > sliceBytes) {
+						pending = chunk.subarray(sliceBytes);
+						chunk = chunk.subarray(0, sliceBytes);
+					}
 				}
-				controller.enqueue(result.value);
+				controller.enqueue(chunk);
+				const wait = paceDelay(limiters, chunk.byteLength);
+				if (wait > 0) {
+					await paceWait(wait);
+					if (closing) return await never();
+				}
 				clientTimer = setTimeout(
 					() => {
 						Logger.debug("Closing a connection whose client read the response too slowly", context.describe);
 						closeConnection(new Error("The client read the response too slowly"));
 					},
-					config.client.timeoutMs + (result.value.byteLength * 1_000) / config.client.minRateBytesPerSecond,
+					config.client.timeoutMs + (chunk.byteLength * 1_000) / config.client.minRateBytesPerSecond,
 				);
 				clientTimer.unref?.();
 			},
@@ -182,4 +224,15 @@ export function guardResponseBody(body: ReadableStream<Uint8Array>, context: Gua
 		},
 		{ highWaterMark: 0 },
 	);
+}
+
+export function pacedResponseBody(
+	body: ReadableStream<Uint8Array> | null,
+	limiters: readonly RateLimiter[] | null | undefined,
+	describe: Record<string, unknown>,
+): ReadableStream<Uint8Array> | null {
+	if (!body || !limiters || limiters.length === 0) return body;
+	const control = currentConnectionControl();
+	control?.release();
+	return guardResponseBody(body, { control, abortOrigin: () => {}, originIdleMs: config.originTimeoutMs, describe, limiters });
 }

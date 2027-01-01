@@ -44,7 +44,7 @@
 				"name": "BurrowGate",
 				"applicationCategory": "SecurityApplication",
 				"operatingSystem": "Linux",
-				"description": "Self-hosted reverse proxy and access gateway with bot identification and blocking, Tor/VPN/ASN privacy-network detection, route policies, GeoIP, rate limiting, managed WAF, browser challenges, TLS termination, and traffic monitoring.",
+				"description": "Self-hosted reverse proxy and access gateway with bot identification and blocking, Tor/VPN/ASN privacy-network detection, route policies, GeoIP, rate limiting, managed WAF, browser challenges, speed limits, tunnels to origins behind NAT, TLS termination, and traffic monitoring.",
 				"url": "https://burrowgate.org/",
 				"license": "https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12",
 				"offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -470,6 +470,49 @@
 							<p>
 								Keep scripts, stylesheets, images and fonts in memory and answer them without a trip to the origin. Purge a site after a deployment and watch
 								hit ratio and memory use per site.
+							</p>
+						</div>
+						<div class="feature-card">
+							<div class="feature-icon">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M3 20h18" />
+									<path d="M5 20v-8a7 7 0 0 1 14 0v8" />
+									<path d="M9 20v-7a3 3 0 0 1 6 0v7" />
+								</svg>
+							</div>
+							<h3>Tunnels</h3>
+							<p>
+								Publish a server at home without opening a port. An agent dials out to BurrowGate and carries sites, WebSockets, TCP and UDP over TLS 1.3, with
+								a built-in speed test and live traffic graphs.
+							</p>
+						</div>
+						<div class="feature-card">
+							<div class="feature-icon">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M5 18a8 8 0 1 1 14 0" />
+									<path d="M12 14l4-5" />
+									<circle cx="12" cy="14" r="1" />
+								</svg>
+							</div>
+							<h3>Speed limits</h3>
+							<p>
+								Cap download and upload speed per visitor and per site in total, on sites, routes and streams. One heavy download no longer slows everyone else
+								down.
+							</p>
+						</div>
+						<div class="feature-card">
+							<div class="feature-icon">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+									<path d="M14 3v5h5" />
+									<path d="M12 12v6" />
+									<path d="M9 15l3 3 3-3" />
+								</svg>
+							</div>
+							<h3>Site templates &amp; exports</h3>
+							<p>
+								Share how a site is set up as a JSON file without hostnames, keys or history, and let others import it. Export whole sites to an encrypted file
+								as a backup or to move them.
 							</p>
 						</div>
 						<div class="feature-card">

@@ -14,6 +14,7 @@ import { randomId } from "../utils/crypto.ts";
 import { notificationService } from "./notification-service.ts";
 import { openMetrics } from "./openmetrics-service.ts";
 import { outboundFetchProtocolOption } from "./site-service.ts";
+import { tunnelService } from "./tunnel-service.ts";
 
 const TICK_MS = 1_000;
 const STATUS_PERSIST_INTERVAL_MS = 5 * 60_000;
@@ -125,6 +126,7 @@ function settingsKey(site: SiteRecord, origin: SiteOriginRecord): string {
 		origin.origin_type,
 		origin.origin_url,
 		origin.health_check_path,
+		origin.tunnel_id ?? "",
 	].join("\n");
 }
 
@@ -332,7 +334,7 @@ export class OriginHealthManager {
 				headers: { accept: "*/*", "user-agent": "BurrowGate-HealthCheck/1.0" },
 				redirect: "manual",
 				signal: AbortSignal.timeout(Number(runtime.site.health_check_timeout_ms ?? 3_000)),
-				...outboundFetchProtocolOption(runtime.site),
+				...tunnelService.fetchOptions(runtime.origin, outboundFetchProtocolOption(runtime.site)),
 			});
 			await response.body?.cancel().catch(() => undefined);
 			const healthy = response.status >= 200 && response.status < 300;

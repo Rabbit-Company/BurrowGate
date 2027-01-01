@@ -252,6 +252,11 @@ export const config = {
 		nodeName: process.env.BG_HA_NODE_NAME?.trim() || hostname(),
 		selfAdminUrl: null as string | null,
 	},
+	tunnel: {
+		port: envNumber("BG_TUNNEL_PORT", 7844, 1, 65535),
+		poolSize: envNumber("BG_TUNNEL_POOL_SIZE", 4, 1, 64),
+		historyDays: envNumber("BG_TUNNEL_HISTORY_DAYS", 30, 1, 365),
+	},
 	adminPageSize: envNumber("BG_ADMIN_PAGE_SIZE", 50, 10, 200),
 	siteMigration: {
 		// Compressed and encrypted, as sent. Capped at 128 MiB because that is

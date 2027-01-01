@@ -3,6 +3,13 @@ import { DEFAULT_BANDWIDTH_LIMIT, DEFAULT_BAN_DURATIONS, DEFAULT_CORS, DEFAULT_H
 import { bytesToMib, mibToBytes, optionalNumberInput, parseDateTimeLocal, toDateTimeLocal } from "./format.js";
 import { store } from "./store.js";
 
+const SPEED_LIMIT_FIELDS = [
+	["downloadMbps", "Download"],
+	["uploadMbps", "Upload"],
+	["totalDownloadMbps", "TotalDownload"],
+	["totalUploadMbps", "TotalUpload"],
+];
+
 export function parseHeaderAssignments(id, label) {
 	return byId(id)
 		.value.split(/\r?\n/u)
@@ -207,6 +214,12 @@ export function readHttpPolicy(prefix, routeOverrides) {
 					windowSeconds: Number(byId(`${prefix}BandwidthLimitWindowSeconds`).value),
 					banSeconds: Number(byId(`${prefix}BandwidthLimitBanSeconds`).value),
 				},
+		speedLimit: Object.fromEntries(
+			SPEED_LIMIT_FIELDS.map(([key, suffix]) => [
+				key,
+				routeOverrides ? optionalNumberInput(`${prefix}SpeedLimit${suffix}`) : Number(byId(`${prefix}SpeedLimit${suffix}`).value || 0),
+			]),
+		),
 		bodyCapture: {
 			mode: routeOverrides ? byId(`${prefix}BodyCaptureMode`).value : byId(`${prefix}BodyCaptureEnabled`).checked ? "enabled" : "disabled",
 			maxRequestBytes: routeOverrides ? optionalNumberInput(`${prefix}BodyCaptureMaxRequest`) : Number(byId(`${prefix}BodyCaptureMaxRequest`).value),
@@ -311,6 +324,10 @@ export function writeHttpPolicy(prefix, policy, routeOverrides) {
 		routeOverrides && bandwidthLimit.windowSeconds == null ? "" : String(bandwidthLimit.windowSeconds ?? DEFAULT_BANDWIDTH_LIMIT.windowSeconds);
 	byId(`${prefix}BandwidthLimitBanSeconds`).value =
 		routeOverrides && bandwidthLimit.banSeconds == null ? "" : String(bandwidthLimit.banSeconds ?? DEFAULT_BANDWIDTH_LIMIT.banSeconds);
+	for (const [key, suffix] of SPEED_LIMIT_FIELDS) {
+		const value = http.speedLimit?.[key];
+		byId(`${prefix}SpeedLimit${suffix}`).value = value === null || value === undefined ? (routeOverrides ? "" : "0") : String(value);
+	}
 	const bodyCapture =
 		http.bodyCapture ??
 		(routeOverrides ? { mode: "inherit", maxRequestBytes: null, maxResponseBytes: null, expiresAt: null, contentTypes: null } : store.bodyCaptureDefaults);

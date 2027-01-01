@@ -32,12 +32,13 @@ const SITE_SUMMARY: JsonSchema = {
 
 const MIGRATION_OFFER: JsonSchema = {
 	type: "object",
-	required: ["id", "sourceName", "sourceVersion", "sourceIp", "status", "receivedAt", "expiresAt", "bytes", "fingerprint", "manifest"],
+	required: ["id", "sourceName", "sourceVersion", "sourceIp", "fromFile", "status", "receivedAt", "expiresAt", "bytes", "fingerprint", "manifest"],
 	properties: {
 		id: { type: "string" },
 		sourceName: { type: "string" },
 		sourceVersion: { type: "string" },
 		sourceIp: { type: "string" },
+		fromFile: { type: "boolean", description: "True when the offer was read from an export file instead of being sent with a migration code." },
 		status: { type: "string", enum: ["pending", "importing", "imported", "rejected", "expired", "failed"] },
 		receivedAt: { type: "integer" },
 		expiresAt: { type: "integer" },
@@ -153,6 +154,71 @@ export const siteMigrationPaths: Record<string, PathItemObject> = {
 				"413": errorResponse("Too large to send at once."),
 				"429": errorResponse("Too many failed confirmations."),
 				"502": errorResponse("The receiving instance could not be reached or failed."),
+			},
+		},
+	},
+	"/site-migrations/export-file": {
+		post: {
+			summary: "Export sites to a passphrase-protected file",
+			description:
+				"Administrator only, re-confirmed with the password and a second factor. The file holds what a migration sends: the sites with the same IDs, their certificates with private keys, their secrets, the DNS providers and access users they use, and optionally their traffic history. It is encrypted with AES-256-GCM under a key derived from the passphrase with scrypt, and it is returned in the response without being stored on the server. Nothing changes on this instance.",
+			tags: TAG,
+			operationId: "exportSitesToFile",
+			security: SESSION_ONLY,
+			requestBody: jsonBody({
+				type: "object",
+				required: ["siteIds", "passphrase", "password"],
+				properties: {
+					siteIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50 },
+					includeHistory: { type: "boolean", description: "Also export request events, bandwidth, origin latency and certificate events." },
+					passphrase: { type: "string", minLength: 12, description: "Needed again to import the file. BurrowGate does not keep it." },
+					...CONFIRMATION_PROPERTIES,
+				},
+			}),
+			responses: {
+				"200": {
+					description:
+						"The export file. The x-burrowgate-export-fingerprint header holds the fingerprint that the importing instance shows for the same file, and x-burrowgate-export-history-rows the number of history rows in it.",
+					content: { "application/octet-stream": { schema: { type: "string", contentEncoding: "binary" } as JsonSchema } },
+				},
+				"400": errorResponse("Invalid site list, or the passphrase is shorter than 12 characters."),
+				"401": errorResponse("Not signed in, or the password or second factor is wrong."),
+				"403": errorResponse("Administrator access required, CSRF validation failed, an API token was used, or the account has no second factor."),
+				"404": errorResponse("A site in the list does not exist."),
+				"413": errorResponse("Too large for one file."),
+				"429": errorResponse("Too many failed confirmations, or another file export or import is still running."),
+			},
+		},
+	},
+	"/site-migrations/import-file": {
+		post: {
+			summary: "Read an export file into an offer",
+			description:
+				"Administrator only. Decrypts and checks the file and keeps it as an offer, exactly like sites that another BurrowGate sent. Nothing is imported until the offer is accepted, which asks for the password and a second factor.",
+			tags: TAG,
+			operationId: "importSitesFromFile",
+			security: SESSION_ONLY,
+			requestBody: {
+				required: true,
+				content: {
+					"multipart/form-data": {
+						schema: {
+							type: "object",
+							required: ["file", "passphrase"],
+							properties: { file: { type: "string", contentEncoding: "binary" } as JsonSchema, passphrase: { type: "string" } },
+						},
+					},
+				},
+			},
+			responses: {
+				"201": jsonResponse("", { type: "object", required: ["offer"], properties: { offer: MIGRATION_OFFER } }),
+				"400": errorResponse("Not an export file, a wrong passphrase, a damaged file, or rows that may not be imported."),
+				"401": errorResponse("Not signed in."),
+				"403": errorResponse("Administrator access required, CSRF validation failed, or an API token was used."),
+				"409": errorResponse("This server does not lead its cluster."),
+				"411": errorResponse("The upload does not state its size."),
+				"413": errorResponse("The file is too large."),
+				"429": errorResponse("Another file export or import is still running."),
 			},
 		},
 	},

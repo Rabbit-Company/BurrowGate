@@ -1,4 +1,11 @@
 import type { StreamRecord } from "../types.ts";
+import {
+	defaultSpeedLimitPolicy,
+	parseSpeedLimitPolicy,
+	resolveSpeedLimitPolicy,
+	type ResolvedSpeedLimitPolicy,
+	type SpeedLimitPolicy,
+} from "./speed-limit-service.ts";
 
 export interface StreamBandwidthLimitPolicy {
 	enabled: boolean;
@@ -10,6 +17,7 @@ export interface StreamBandwidthLimitPolicy {
 export interface StreamBandwidthPolicy {
 	tcp: StreamBandwidthLimitPolicy;
 	udp: StreamBandwidthLimitPolicy;
+	speedLimit: SpeedLimitPolicy;
 }
 
 const MAX_BANDWIDTH_LIMIT_BYTES = 1_099_511_627_776; // 1 TiB
@@ -21,7 +29,7 @@ function defaultStreamBandwidthLimitPolicy(): StreamBandwidthLimitPolicy {
 }
 
 function defaultStreamBandwidthPolicy(): StreamBandwidthPolicy {
-	return { tcp: defaultStreamBandwidthLimitPolicy(), udp: defaultStreamBandwidthLimitPolicy() };
+	return { tcp: defaultStreamBandwidthLimitPolicy(), udp: defaultStreamBandwidthLimitPolicy(), speedLimit: defaultSpeedLimitPolicy() };
 }
 
 function bandwidthLimitBoolean(value: unknown, fallback: boolean): boolean {
@@ -55,6 +63,7 @@ function parsePolicy(value: unknown, fallback: StreamBandwidthPolicy): StreamBan
 	return {
 		tcp: parseLimit(input.tcp, fallback.tcp),
 		udp: parseLimit(input.udp, fallback.udp),
+		speedLimit: parseSpeedLimitPolicy(input.speedLimit, fallback.speedLimit),
 	};
 }
 
@@ -91,12 +100,27 @@ export function serializeStreamBandwidthPolicy(input: unknown, existing?: string
 // Bandwidth policy is resolved on every byte written to a stream connection
 // (see StreamProxyManager.recordTcpBytes/recordUdpBytes), so cache the parsed
 // result per stream and only reparse when the stored JSON actually changes.
-const resolvedCache = new Map<string, { raw: string | null; policy: StreamBandwidthPolicy }>();
+const resolvedCache = new Map<
+	string,
+	{ raw: string | null; policy: StreamBandwidthPolicy; speedLimit: { tcp: ResolvedSpeedLimitPolicy; udp: ResolvedSpeedLimitPolicy } }
+>();
 
 export function resolveStreamBandwidthPolicy(stream: StreamRecord): StreamBandwidthPolicy {
 	const cached = resolvedCache.get(stream.id);
 	if (cached && cached.raw === stream.bandwidth_policy_json) return cached.policy;
 	const policy = storedStreamBandwidthPolicy(stream.bandwidth_policy_json);
-	resolvedCache.set(stream.id, { raw: stream.bandwidth_policy_json, policy });
+	resolvedCache.set(stream.id, {
+		raw: stream.bandwidth_policy_json,
+		policy,
+		speedLimit: {
+			tcp: resolveSpeedLimitPolicy(policy.speedLimit, `${stream.id} tcp`),
+			udp: resolveSpeedLimitPolicy(policy.speedLimit, `${stream.id} udp`),
+		},
+	});
 	return policy;
+}
+
+export function resolveStreamSpeedLimit(stream: StreamRecord, protocol: "tcp" | "udp"): ResolvedSpeedLimitPolicy {
+	resolveStreamBandwidthPolicy(stream);
+	return resolvedCache.get(stream.id)!.speedLimit[protocol];
 }

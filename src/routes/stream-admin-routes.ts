@@ -278,6 +278,24 @@ async function certificateChangeDenied(user: AuthenticatedAdmin, previous: Strea
 	return requireLevel(certificate ? await siteAccessLevel(user, certificate.site_id) : "none", "manage");
 }
 
+function tunnelChangeDenied(user: AuthenticatedAdmin, previous: StreamRecord, candidate: StreamRecord): Response | null {
+	if (isAdministrator(user)) return null;
+	if ((candidate.tunnel_id ?? null) !== (previous.tunnel_id ?? null)) {
+		return jsonResponse({ error: "Only administrators can change which tunnel a stream uses" }, 403);
+	}
+	if (!previous.tunnel_id) return null;
+	if (candidate.forward_host !== previous.forward_host || Number(candidate.forward_port) !== Number(previous.forward_port)) {
+		return jsonResponse({ error: "Only administrators can change where a stream on a tunnel points" }, 403);
+	}
+	if (
+		Number(candidate.tunnel_to_home_bps ?? 0) !== Number(previous.tunnel_to_home_bps ?? 0) ||
+		Number(candidate.tunnel_from_home_bps ?? 0) !== Number(previous.tunnel_from_home_bps ?? 0)
+	) {
+		return jsonResponse({ error: "Only administrators can change the speed limits of a stream on a tunnel" }, 403);
+	}
+	return null;
+}
+
 async function saveAndActivate(stream: StreamRecord, previous?: StreamRecord): Promise<void> {
 	await repository.saveStream(stream);
 	try {
@@ -297,6 +315,12 @@ function summarizeStreamRestartChange(previous: StreamRecord, candidate: StreamR
 	if (previous.incoming_port !== candidate.incoming_port) parts.push(`Incoming port: ${previous.incoming_port} -> ${candidate.incoming_port}`);
 	if (previous.forward_host !== candidate.forward_host) parts.push(`Forward host: ${previous.forward_host} -> ${candidate.forward_host}`);
 	if (previous.forward_port !== candidate.forward_port) parts.push(`Forward port: ${previous.forward_port} -> ${candidate.forward_port}`);
+	if ((previous.tunnel_id ?? null) !== (candidate.tunnel_id ?? null)) parts.push(candidate.tunnel_id ? "Tunnel changed" : "Tunnel removed");
+	if (
+		Number(previous.tunnel_to_home_bps ?? 0) !== Number(candidate.tunnel_to_home_bps ?? 0) ||
+		Number(previous.tunnel_from_home_bps ?? 0) !== Number(candidate.tunnel_from_home_bps ?? 0)
+	)
+		parts.push("Tunnel speed limits changed");
 	if (previous.certificate_id !== candidate.certificate_id) parts.push("Certificate changed");
 	if (previous.proxy_protocol !== candidate.proxy_protocol) parts.push(`PROXY protocol: ${previous.proxy_protocol} -> ${candidate.proxy_protocol}`);
 	if ((previous.incoming_proxy_protocol ?? 0) !== (candidate.incoming_proxy_protocol ?? 0))
@@ -384,6 +408,8 @@ export function registerStreamAdminRoutes(app: Web<any>): void {
 			const candidate = await buildStream(payload, previous);
 			const certificateDenied = await certificateChangeDenied(user, previous, candidate);
 			if (certificateDenied) return certificateDenied;
+			const tunnelDenied = tunnelChangeDenied(user, previous, candidate);
+			if (tunnelDenied) return tunnelDenied;
 			const restartRequired = streamRestartDiffers(previous, candidate);
 			const applyAt = parseScheduleTime((payload as StreamInput).effectiveAt);
 			if (restartRequired && applyAt) {

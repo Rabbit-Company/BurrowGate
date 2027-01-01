@@ -36,6 +36,7 @@ function size(config: Record<string, unknown>): string | undefined {
 
 export const recaptchaV2Provider: ChallengeProvider = {
 	name: "recaptcha-v2",
+	privateConfigKeys: ["siteKey", "secretKey"],
 	clientScript: "/_burrowgate/static/challenges/recaptcha-v2.js",
 	title: "Confirm you are human",
 	description: "This website asks visitors to complete a reCAPTCHA challenge before continuing.",

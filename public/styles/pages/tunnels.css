@@ -1,0 +1,100 @@
+.tunnel-detail {
+	display: grid;
+	gap: 16px;
+	min-width: 0;
+}
+
+.tunnel-detail.hidden {
+	display: none;
+}
+
+.tunnel-detail > * {
+	min-width: 0;
+	margin: 0;
+}
+
+@media (min-width: 1101px) {
+	.tunnel-stats {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+.tunnel-stats .stat > strong {
+	flex: 0 0 100%;
+	overflow-wrap: anywhere;
+}
+
+.tunnel-stats .stat > strong ~ small {
+	flex: 0 0 100%;
+	white-space: normal;
+}
+
+.tunnel-cell-detail {
+	max-width: 170px;
+	margin-top: 3px;
+	font-size: 0.86em;
+	white-space: normal;
+}
+
+.tunnel-row-selected > td {
+	background: var(--surface-2);
+}
+
+#tunnelRows > tr[data-tunnel] {
+	cursor: pointer;
+}
+
+#tunnelRows > tr[data-tunnel] > td:nth-child(n + 2):not(:last-child) {
+	white-space: normal;
+}
+
+#tunnelRows > tr[data-tunnel]:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
+.tunnel-form-note {
+	margin: -4px 0 0;
+}
+
+.tunnel-steps {
+	margin-top: 18px;
+}
+
+.tunnel-steps h3 {
+	margin: 0 0 6px;
+}
+
+.tunnel-steps p {
+	margin: 12px 0 6px;
+}
+
+.tunnel-command {
+	margin: 0 0 8px;
+	padding: 12px 14px;
+	overflow-x: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+	font-size: 0.86em;
+	line-height: 1.5;
+	white-space: pre;
+}
+
+.tunnel-command code {
+	padding: 0;
+	border: 0;
+	background: none;
+	white-space: pre;
+	user-select: all;
+}
+
+#tunnelSpeedRows th {
+	width: 180px;
+	font-weight: 600;
+	text-align: left;
+}
+
+#modal-tunnel .site-form-actions {
+	margin-top: 16px;
+}

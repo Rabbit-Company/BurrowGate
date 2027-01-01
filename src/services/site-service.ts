@@ -49,9 +49,13 @@ import { staticAssetCache } from "./static-cache-service.ts";
 import { NOTIFICATION_EVENT_TYPES } from "./stream-notification-policy-service.ts";
 import { serializeBotPolicy, storedBotPolicy, type BotPolicy } from "./bot-service.ts";
 import { serializeNetworkPrivacyPolicy, storedNetworkPrivacyPolicy, type NetworkPrivacyPolicy } from "./network-privacy-service.ts";
+import { tunnelRateMbps, tunnelService } from "./tunnel-service.ts";
 import { serializeCrowdSecPolicy, storedCrowdSecPolicy, type CrowdSecPolicy } from "./crowdsec-policy-service.ts";
 
 export interface SiteInput {
+	tunnelId?: unknown;
+	tunnelToHomeMbps?: unknown;
+	tunnelFromHomeMbps?: unknown;
 	name?: unknown;
 	publicHost?: unknown;
 	originType?: unknown;
@@ -96,6 +100,9 @@ export interface SiteView {
 	staticRoot: string | null;
 	staticIndexFile: string | null;
 	staticSpaFallback: boolean;
+	tunnelId: string | null;
+	tunnelToHomeMbps: number;
+	tunnelFromHomeMbps: number;
 	ipExtractionPreset: IpExtractionPreset;
 	enabled: boolean;
 	sessionTtlSeconds: number;
@@ -574,6 +581,9 @@ export function siteView(site: SiteRecord, primaryOrigin?: SiteOriginRecord | nu
 		staticRoot: isStatic ? site.origin_url : null,
 		staticIndexFile: isStatic ? (primaryOrigin?.static_index_file ?? "index.html") : null,
 		staticSpaFallback: isStatic && primaryOrigin?.static_spa_fallback === 1,
+		tunnelId: isStatic ? null : (primaryOrigin?.tunnel_id ?? null),
+		tunnelToHomeMbps: isStatic ? 0 : tunnelRateMbps(primaryOrigin?.tunnel_to_home_bps),
+		tunnelFromHomeMbps: isStatic ? 0 : tunnelRateMbps(primaryOrigin?.tunnel_from_home_bps),
 		ipExtractionPreset: site.ip_extraction_preset ?? "direct",
 		enabled: site.enabled === 1,
 		sessionTtlSeconds: Number(site.session_ttl_seconds),
@@ -691,6 +701,8 @@ export async function createSite(input: SiteInput): Promise<{ site: SiteRecord; 
 		created_at: now,
 		updated_at: now,
 	};
+	const tunnelFields =
+		originFields.origin_type === "static" ? { tunnel_id: null, tunnel_to_home_bps: 0, tunnel_from_home_bps: 0 } : await tunnelService.resolveAssignment(input);
 	await repository.insertSite(site);
 	await repository.insertOrigin({
 		id: randomId("origin"),
@@ -710,6 +722,7 @@ export async function createSite(input: SiteInput): Promise<{ site: SiteRecord; 
 		mtls_certificate_pem: null,
 		mtls_encrypted_private_key: null,
 		mtls_ca_pem: null,
+		...tunnelFields,
 		created_at: now,
 		updated_at: now,
 	});
@@ -717,22 +730,54 @@ export async function createSite(input: SiteInput): Promise<{ site: SiteRecord; 
 	return { site, generatedSigningSecret };
 }
 
+/** Runs the checks a save would on everything except the site's name, hostname and origin, without saving anything. */
+export function assertSiteSettingsInput(input: SiteInput): void {
+	sessionTtl(input.sessionTtlSeconds, config.defaultSite.sessionTtlSeconds);
+	parseChallengePolicy(input.challengePolicy, [{ provider: "pow-sha256", config: { difficulty: config.defaultSite.powDifficulty } }]);
+	parseChallengeAutoBan(input.challengeAutoBan);
+	defaultAccessMode(input.defaultAccessMode, config.defaultSite.accessMode);
+	parseDefaultNetworkAction(input.defaultIpAction, "inherit");
+	parseDefaultNetworkAction(input.defaultCountryAction, "inherit");
+	validateErrorResponseMode(input.errorResponseMode, "json");
+	validateErrorHtmlTemplate(input.errorHtmlTemplate);
+	validateChallengeHtmlTemplate(input.challengeHtmlTemplate);
+	parseChallengeHtmlTemplates(input.challengeHtmlTemplates);
+	parseChallengeTextOverrides(input.challengeTextOverrides);
+	parseChallengeCspOverrides(input.challengeCspOverrides);
+	validateErrorJsonFields(input.errorJsonFields, DEFAULT_ERROR_JSON_FIELDS);
+	parseHealthCheck(input.healthCheck);
+	serializeSiteWebSocketPolicy(input.websocket);
+	serializeSiteHttpPolicy(input.http);
+	serializeBotPolicy(input.botPolicy);
+	serializeNetworkPrivacyPolicy(input.networkPrivacyPolicy);
+	serializeCrowdSecPolicy(input.crowdSecPolicy);
+}
+
 /** A hostname change only needs to defer the HTTPS listener rebuild when this site actually has a certificate serving it over HTTPS. */
 export function siteRestartRequired(existing: SiteRecord, updated: SiteRecord, hasCertificate: boolean): boolean {
 	return updated.public_host !== existing.public_host && config.https.enabled && hasCertificate;
 }
 
+type TunnelAssignment = Pick<SiteOriginRecord, "tunnel_id" | "tunnel_to_home_bps" | "tunnel_from_home_bps">;
+
 async function syncPrimaryOrigin(
 	siteId: string,
 	record: SiteRecord,
 	staticFields: Pick<SiteOriginRecord, "static_index_file" | "static_spa_fallback">,
+	tunnelFields: TunnelAssignment | null,
 ): Promise<void> {
 	const primary = await repository.primaryOrigin(siteId);
 	if (!primary) return;
 	const originType = record.origin_type ?? "proxy";
 	const typeChanged = primary.origin_type !== originType;
+	const tunnelChanged =
+		tunnelFields !== null &&
+		((primary.tunnel_id ?? null) !== (tunnelFields.tunnel_id ?? null) ||
+			Number(primary.tunnel_to_home_bps ?? 0) !== Number(tunnelFields.tunnel_to_home_bps ?? 0) ||
+			Number(primary.tunnel_from_home_bps ?? 0) !== Number(tunnelFields.tunnel_from_home_bps ?? 0));
 	if (
 		typeChanged ||
+		tunnelChanged ||
 		primary.origin_url !== record.origin_url ||
 		primary.static_index_file !== staticFields.static_index_file ||
 		primary.static_spa_fallback !== staticFields.static_spa_fallback ||
@@ -745,6 +790,7 @@ async function syncPrimaryOrigin(
 			origin_url: record.origin_url,
 			...staticFields,
 			...(typeChanged && originType === "static" ? { mtls_enabled: 0, mtls_certificate_pem: null, mtls_encrypted_private_key: null, mtls_ca_pem: null } : {}),
+			...(originType === "static" ? { tunnel_id: null, tunnel_to_home_bps: 0, tunnel_from_home_bps: 0 } : (tunnelFields ?? {})),
 			updated_at: record.updated_at,
 		});
 	}
@@ -766,7 +812,9 @@ export async function updateSite(
 	const loadBalancer = loadBalancerSettings(input.loadBalancer, existing);
 	const encryptedWebhookUrl = health.clearWebhook ? null : health.webhookUrl ? await encryptSecret(health.webhookUrl) : existing.health_alert_webhook_url;
 	if (health.alertEnabled && !encryptedWebhookUrl) throw new Error("A webhook URL is required when health alerts are enabled");
-	const originFields = resolveSiteOriginFields(input, existing, await repository.primaryOrigin(id));
+	const primaryOrigin = await repository.primaryOrigin(id);
+	const originFields = resolveSiteOriginFields(input, existing, primaryOrigin);
+	const tunnelFields = primaryOrigin && originFields.origin_type !== "static" ? await tunnelService.resolveAssignment(input, primaryOrigin) : null;
 	const updated: SiteRecord = {
 		...existing,
 		name: requiredString(input.name ?? existing.name, "Site name", 255),
@@ -842,7 +890,7 @@ export async function updateSite(
 		const deferred: SiteRecord = { ...updated, public_host: existing.public_host };
 		await repository.updateSite(deferred);
 		staticAssetCache.purge({ siteId: id });
-		await syncPrimaryOrigin(id, deferred, originFields);
+		await syncPrimaryOrigin(id, deferred, originFields, tunnelFields);
 		const pendingChange = await stagePendingChange(
 			"site",
 			id,
@@ -856,7 +904,7 @@ export async function updateSite(
 
 	await repository.updateSite(updated);
 	staticAssetCache.purge({ siteId: id });
-	await syncPrimaryOrigin(id, updated, originFields);
+	await syncPrimaryOrigin(id, updated, originFields, tunnelFields);
 	return { site: updated, pendingChange: null };
 }
 

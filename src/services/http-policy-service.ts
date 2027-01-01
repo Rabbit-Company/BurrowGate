@@ -2,6 +2,16 @@ import { config } from "../config.ts";
 import { isTextContentType } from "./body-capture-service.ts";
 import type { RoutePolicyRecord, SiteRecord } from "../types.ts";
 import { requestInputViolation } from "./request-input-inspector.ts";
+import {
+	defaultRouteSpeedLimitPolicy,
+	defaultSpeedLimitPolicy,
+	parseRouteSpeedLimitPolicy,
+	parseSpeedLimitPolicy,
+	resolveSpeedLimitPolicy,
+	type ResolvedSpeedLimitPolicy,
+	type RouteSpeedLimitPolicy,
+	type SpeedLimitPolicy,
+} from "./speed-limit-service.ts";
 
 export interface HeaderAssignment {
 	name: string;
@@ -208,6 +218,7 @@ export interface SiteHttpPolicyView {
 	protection: SiteManagedProtectionPolicy;
 	banDurations: SiteBanDurationsPolicy;
 	bandwidthLimit: SiteBandwidthLimitPolicy;
+	speedLimit: SpeedLimitPolicy;
 	bodyCapture: SiteBodyCapturePolicy;
 	headerCapture: SiteHeaderCapturePolicy;
 	cors: SiteCorsPolicy;
@@ -223,14 +234,16 @@ export interface RouteHttpPolicyView {
 	protection: RouteManagedProtectionPolicy;
 	banDurations: RouteBanDurationsPolicy;
 	bandwidthLimit: RouteBandwidthLimitPolicy;
+	speedLimit: RouteSpeedLimitPolicy;
 	bodyCapture: RouteBodyCapturePolicy;
 	headerCapture: RouteHeaderCapturePolicy;
 	cors: RouteCorsPolicy;
 }
 
-export interface ResolvedHttpPolicy extends Omit<SiteHttpPolicyView, "protection" | "bandwidthLimit"> {
+export interface ResolvedHttpPolicy extends Omit<SiteHttpPolicyView, "protection" | "bandwidthLimit" | "speedLimit"> {
 	protection: ResolvedManagedProtectionPolicy;
 	bandwidthLimit: ResolvedBandwidthLimitPolicy;
+	speedLimit: ResolvedSpeedLimitPolicy;
 }
 
 export type RequestLimitViolation = {
@@ -333,6 +346,7 @@ const defaultSitePolicy = (): StoredSitePolicy => ({
 	protection: { mode: "monitor", rulesetId: "default", excludedRuleIds: [] },
 	banDurations: { low: 0, medium: 600, high: 3_600, critical: 86_400 },
 	bandwidthLimit: { enabled: false, maxBytes: 50 * 1_024 * 1_024, windowSeconds: 60, banSeconds: 3_600 },
+	speedLimit: defaultSpeedLimitPolicy(),
 	bodyCapture: {
 		mode: "disabled",
 		maxRequestBytes: 4_096,
@@ -370,6 +384,7 @@ const defaultRoutePolicy = (): StoredRoutePolicy => ({
 	protection: { mode: "inherit", excludedRuleIds: [] },
 	banDurations: { low: null, medium: null, high: null, critical: null },
 	bandwidthLimit: { enabled: null, maxBytes: null, windowSeconds: null, banSeconds: null },
+	speedLimit: defaultRouteSpeedLimitPolicy(),
 	bodyCapture: { mode: "inherit", maxRequestBytes: null, maxResponseBytes: null, expiresAt: null, contentTypes: null },
 	headerCapture: { mode: "inherit", redactAuthHeaders: null, redactedHeaders: null, expiresAt: null },
 	cors: {
@@ -937,6 +952,7 @@ function parseSitePolicy(value: unknown): StoredSitePolicy {
 		protection: parseSiteProtection(input.protection),
 		banDurations: parseSiteBanDurations(input.banDurations),
 		bandwidthLimit: parseSiteBandwidthLimit(input.bandwidthLimit),
+		speedLimit: parseSpeedLimitPolicy(input.speedLimit),
 		bodyCapture: parseSiteBodyCapture(input.bodyCapture),
 		headerCapture: parseSiteHeaderCapture(input.headerCapture),
 		cors: parseSiteCors(input.cors),
@@ -955,6 +971,7 @@ function parseRoutePolicy(value: unknown): StoredRoutePolicy {
 		protection: parseRouteProtection(input.protection),
 		banDurations: parseRouteBanDurations(input.banDurations),
 		bandwidthLimit: parseRouteBandwidthLimit(input.bandwidthLimit),
+		speedLimit: parseRouteSpeedLimitPolicy(input.speedLimit),
 		bodyCapture: parseRouteBodyCapture(input.bodyCapture),
 		headerCapture: parseRouteHeaderCapture(input.headerCapture),
 		cors: parseRouteCors(input.cors),
@@ -987,6 +1004,7 @@ export function serializeSiteHttpPolicy(input: unknown, existing?: string | null
 	const suppliedProtection = value.protection === undefined ? {} : objectValue(value.protection, "Site managed protection policy");
 	const suppliedBanDurations = value.banDurations === undefined ? {} : objectValue(value.banDurations, "Site ban duration policy");
 	const suppliedBandwidthLimit = value.bandwidthLimit === undefined ? {} : objectValue(value.bandwidthLimit, "Site bandwidth limit policy");
+	const suppliedSpeedLimit = value.speedLimit === undefined ? {} : objectValue(value.speedLimit, "Site speed limit policy");
 	const suppliedBodyCapture = value.bodyCapture === undefined ? {} : objectValue(value.bodyCapture, "Site body capture policy");
 	const suppliedHeaderCapture = value.headerCapture === undefined ? {} : objectValue(value.headerCapture, "Site header capture policy");
 	const suppliedCors = value.cors === undefined ? {} : objectValue(value.cors, "Site CORS policy");
@@ -1001,6 +1019,7 @@ export function serializeSiteHttpPolicy(input: unknown, existing?: string | null
 			protection: { ...current.protection, ...suppliedProtection },
 			banDurations: { ...current.banDurations, ...suppliedBanDurations },
 			bandwidthLimit: { ...current.bandwidthLimit, ...suppliedBandwidthLimit },
+			speedLimit: { ...current.speedLimit, ...suppliedSpeedLimit },
 			bodyCapture: { ...current.bodyCapture, ...suppliedBodyCapture },
 			headerCapture: { ...current.headerCapture, ...suppliedHeaderCapture },
 			cors: { ...current.cors, ...suppliedCors },
@@ -1019,6 +1038,7 @@ export function serializeRouteHttpPolicy(input: unknown, existing?: string | nul
 	const suppliedProtection = value.protection === undefined ? {} : objectValue(value.protection, "Route managed protection policy");
 	const suppliedBanDurations = value.banDurations === undefined ? {} : objectValue(value.banDurations, "Route ban duration policy");
 	const suppliedBandwidthLimit = value.bandwidthLimit === undefined ? {} : objectValue(value.bandwidthLimit, "Route bandwidth limit policy");
+	const suppliedSpeedLimit = value.speedLimit === undefined ? {} : objectValue(value.speedLimit, "Route speed limit policy");
 	const suppliedBodyCapture = value.bodyCapture === undefined ? {} : objectValue(value.bodyCapture, "Route body capture policy");
 	const suppliedHeaderCapture = value.headerCapture === undefined ? {} : objectValue(value.headerCapture, "Route header capture policy");
 	const suppliedCors = value.cors === undefined ? {} : objectValue(value.cors, "Route CORS policy");
@@ -1032,6 +1052,7 @@ export function serializeRouteHttpPolicy(input: unknown, existing?: string | nul
 			protection: { ...current.protection, ...suppliedProtection },
 			banDurations: { ...current.banDurations, ...suppliedBanDurations },
 			bandwidthLimit: { ...current.bandwidthLimit, ...suppliedBandwidthLimit },
+			speedLimit: { ...current.speedLimit, ...suppliedSpeedLimit },
 			bodyCapture: { ...current.bodyCapture, ...suppliedBodyCapture },
 			headerCapture: { ...current.headerCapture, ...suppliedHeaderCapture },
 			cors: { ...current.cors, ...suppliedCors },
@@ -1099,6 +1120,7 @@ export function resolveHttpPolicy(site: SiteRecord, policy?: RoutePolicyRecord |
 			banSeconds: routePolicy.bandwidthLimit.banSeconds ?? sitePolicy.bandwidthLimit.banSeconds,
 			scopeId: policy?.id ?? site.id,
 		},
+		speedLimit: resolveSpeedLimitPolicy(sitePolicy.speedLimit, site.id, policy ? routePolicy.speedLimit : null, policy?.id ?? null),
 		bodyCapture: {
 			mode: routePolicy.bodyCapture.mode === "inherit" ? sitePolicy.bodyCapture.mode : routePolicy.bodyCapture.mode,
 			maxRequestBytes: Math.min(routePolicy.bodyCapture.maxRequestBytes ?? sitePolicy.bodyCapture.maxRequestBytes, bodyCaptureByteCeiling),

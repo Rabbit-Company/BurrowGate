@@ -4,7 +4,7 @@ import { updateCheckManager, type UpdateStatus } from "../services/update-check-
 import { APP_VERSION, escapeHtml, page } from "./layout.ts";
 
 export type DashboardTabKey =
-	"web-proxy" | "streams" | "host" | "notifications" | "firewall-sync" | "crowdsec" | "dns-providers" | "cluster" | "migrations" | "logs";
+	"web-proxy" | "streams" | "host" | "notifications" | "firewall-sync" | "crowdsec" | "dns-providers" | "tunnels" | "cluster" | "migrations" | "logs";
 
 interface NavigationItem {
 	key: DashboardTabKey;
@@ -50,6 +50,7 @@ const NAVIGATION: NavigationGroup[] = [
 		items: [
 			{ key: "host", href: "/_burrowgate/admin/host", label: "Host", icon: "server" },
 			{ key: "dns-providers", href: "/_burrowgate/admin/dns-providers", label: "DNS Providers", icon: "link" },
+			{ key: "tunnels", href: "/_burrowgate/admin/tunnels", label: "Tunnels", icon: "tunnel" },
 			{ key: "cluster", href: "/_burrowgate/admin/cluster", label: "Cluster", icon: "sitemap" },
 			{ key: "migrations", href: "/_burrowgate/admin/migrations", label: "Migrations", icon: "transfer" },
 		],
