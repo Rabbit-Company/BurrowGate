@@ -29,6 +29,7 @@ import { paceDelay, paceSliceBytes, paceWait, type SpeedLimiters } from "./speed
 import type { RateLimiter } from "../tunnel/throttle.ts";
 import { rememberOriginResponse } from "./static-cache-service.ts";
 import { ORIGIN_USER_HEADER, ORIGIN_USER_SIGNATURE_HEADER, verifiedOriginUser } from "./origin-user-service.ts";
+import { authorizationIsLegacyAccessApiToken, requestCarriesAccessApiToken } from "./api-token-service.ts";
 
 // Buffer ordinary forms and API payloads so Bun can derive an exact upstream
 // Content-Length even after the incoming body has passed through the proxy.
@@ -114,7 +115,13 @@ export async function upstreamHeaders(
 	// BurrowGate credentials authenticate the edge or admin API and must never be disclosed to a
 	// protected origin. The route boundary rejects admin/monitoring tokens before proxying.
 	const authorization = headers.get("authorization") ?? "";
-	if (authorization.startsWith("Burrow ") || /^Bearer\s+bg(?:at|ro)_/i.test(authorization)) headers.delete("authorization");
+	if (
+		authorization.startsWith("Burrow ") ||
+		/^Bearer\s+bg(?:at|ro|al)_/i.test(authorization) ||
+		requestCarriesAccessApiToken(request) ||
+		(await authorizationIsLegacyAccessApiToken(authorization))
+	)
+		headers.delete("authorization");
 	headers.delete("x-burrow-token");
 	// Identity assertions are owned by BurrowGate. Never allow a client to
 	// provide or override them, even when identity forwarding is disabled.

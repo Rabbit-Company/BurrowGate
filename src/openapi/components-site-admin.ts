@@ -65,6 +65,7 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 			"createdAt",
 			"updatedAt",
 			"siteIds",
+			"managed",
 			"totpRequired",
 			"totpEnrolled",
 			"webauthnCredentialCount",
@@ -83,6 +84,11 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 				type: "array",
 				items: { type: "string" },
 				description: "Populated on the access-list listing; may be empty on responses returned from a single-user action.",
+			},
+			managed: {
+				type: "boolean",
+				description:
+					"False when the caller is not an administrator and this user also belongs to a site the caller does not manage. Such a user can be removed from the selected site, and every other change is refused with 403.",
 			},
 			totpRequired: { type: "boolean" },
 			totpEnrolled: { type: "boolean", description: "Whether a TOTP secret has been enrolled (independent of totpRequired)." },
@@ -159,7 +165,18 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 	SiteSsoSettings: {
 		type: "object",
 		description: "Per-site OpenID Connect single sign-on configuration for access-list accounts - independent of dashboard SSO. See docs/SSO.md.",
-		required: ["enabled", "enforceSso", "issuerUrl", "clientId", "clientSecretConfigured", "scopes", "buttonLabel"],
+		required: [
+			"enabled",
+			"enforceSso",
+			"issuerUrl",
+			"clientId",
+			"clientSecretConfigured",
+			"scopes",
+			"buttonLabel",
+			"autoProvision",
+			"allowedEmailDomains",
+			"allowedGroups",
+		],
 		properties: {
 			enabled: { type: "boolean" },
 			enforceSso: {
@@ -172,6 +189,20 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 			clientSecretConfigured: { type: "boolean", description: "Whether a client secret is stored. The secret itself is never returned." },
 			scopes: { type: "string" },
 			buttonLabel: { type: "string" },
+			autoProvision: {
+				type: "boolean",
+				description: "When false, only accounts that an administrator already added to this site can sign in through the provider.",
+			},
+			allowedEmailDomains: {
+				type: "array",
+				items: { type: "string" },
+				description: "When not empty, a sign-in needs a verified email address in one of these domains.",
+			},
+			allowedGroups: {
+				type: "array",
+				items: { type: "string" },
+				description: "When not empty, a sign-in needs at least one of these entries in the provider's groups claim.",
+			},
 		},
 	},
 	SiteSsoSettingsInput: {
@@ -186,6 +217,9 @@ export const siteAdminSchemas: Record<string, JsonSchema> = {
 			clientSecret: { type: "string", description: "Write-only. Omit to keep the existing stored secret; blank values are ignored." },
 			scopes: { type: "string", default: "openid email profile" },
 			buttonLabel: { type: "string", default: "Single sign-on" },
+			autoProvision: { type: "boolean", default: true },
+			allowedEmailDomains: { type: "array", items: { type: "string" }, maxItems: 100 },
+			allowedGroups: { type: "array", items: { type: "string" }, maxItems: 100 },
 		},
 	},
 

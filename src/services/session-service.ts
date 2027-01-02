@@ -1,7 +1,8 @@
 import { clusterRuntime } from "../cluster/runtime.ts";
 import {
+	acceptedAdminCookieNames,
+	acceptedVisitorCookieNames,
 	adminCookieName,
-	adminCookieNames,
 	config,
 	cookieCanBeIssuedForRequest,
 	insecureCookieConfigurationMessage,
@@ -32,7 +33,7 @@ export async function userAgentHash(request: Request): Promise<string> {
 export async function findAccessSession(request: Request, site: SiteRecord, ip: string): Promise<AccessSessionRecord | null> {
 	const authorization = request.headers.get("authorization");
 	const explicitToken = authorization?.startsWith("Burrow ") ? authorization.slice(7) : (request.headers.get("x-burrow-token") ?? undefined);
-	const tokens = explicitToken ? [explicitToken] : cookieTokens(request, visitorCookieNames);
+	const tokens = explicitToken ? [explicitToken] : cookieTokens(request, acceptedVisitorCookieNames(request));
 
 	for (const token of tokens) {
 		const session = await repository.sessionByHash(site.id, await sha256Hex(token));
@@ -90,6 +91,26 @@ export async function createAccessSession(
 	};
 }
 
+function explicitSessionToken(request: Request): boolean {
+	return (request.headers.get("authorization")?.startsWith("Burrow ") ?? false) || Boolean(request.headers.get("x-burrow-token"));
+}
+
+export async function rotateAccessSessionToken(request: Request, site: SiteRecord, session: AccessSessionRecord): Promise<string[]> {
+	if (explicitSessionToken(request) || !cookieCanBeIssuedForRequest(request)) return [];
+	const token = randomToken();
+	const now = Date.now();
+	if (!(await repository.rotateSessionToken(session.id, site.id, await sha256Hex(token), now))) return [];
+	const secure = secureCookieForRequest(request);
+	return [
+		serializeCookie(visitorCookieName(secure), token, {
+			secure,
+			httpOnly: true,
+			sameSite: "Lax",
+			maxAge: Math.max(1, Math.ceil((session.expires_at - now) / 1_000)),
+		}),
+	];
+}
+
 export function clearAccessSessionCookies(request: Request): string[] {
 	return visitorCookieNames.map((name) =>
 		serializeCookie(name, "", {
@@ -137,7 +158,7 @@ export async function createAdminSession(
 }
 
 export async function getAdminSession(request: Request): Promise<AdminSessionRecord | null> {
-	for (const token of cookieTokens(request, adminCookieNames)) {
+	for (const token of cookieTokens(request, acceptedAdminCookieNames(request))) {
 		const tokenHash = await sha256Hex(token);
 		let session = await repository.adminByHash(tokenHash);
 
@@ -151,5 +172,5 @@ export async function getAdminSession(request: Request): Promise<AdminSessionRec
 }
 
 export function adminSessionTokens(request: Request): string[] {
-	return cookieTokens(request, adminCookieNames);
+	return cookieTokens(request, acceptedAdminCookieNames(request));
 }

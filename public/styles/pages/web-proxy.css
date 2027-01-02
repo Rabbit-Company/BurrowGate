@@ -676,3 +676,9 @@
 #siteTemplateOmitted ul {
 	margin: 6px 0;
 }
+
+.notice.warn {
+	border-color: var(--warn-border);
+	background: var(--warn-soft);
+	color: var(--warn);
+}

@@ -608,6 +608,9 @@ CREATE TABLE IF NOT EXISTS site_sso_settings (
   client_secret_encrypted TEXT NULL,
   scopes VARCHAR(512) NOT NULL DEFAULT 'openid email profile',
   button_label VARCHAR(255) NOT NULL DEFAULT 'Single sign-on',
+  auto_provision INTEGER NOT NULL DEFAULT 1,
+  allowed_email_domains TEXT NULL,
+  allowed_groups TEXT NULL,
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
@@ -1382,8 +1385,23 @@ async function ensureAccessUserSsoColumns(): Promise<void> {
 	const statements = [
 		"ALTER TABLE access_users ADD COLUMN sso_subject VARCHAR(512) NULL",
 		"ALTER TABLE access_users ADD COLUMN auth_source VARCHAR(16) NOT NULL DEFAULT 'password'",
+		"ALTER TABLE access_users ADD COLUMN sso_issuer TEXT NULL",
 	];
 	for (const statement of statements) {
+		try {
+			await db.unsafe(statement);
+		} catch (error) {
+			if (!duplicateColumnError(error)) throw error;
+		}
+	}
+}
+
+async function ensureSiteSsoFilterColumns(): Promise<void> {
+	for (const statement of [
+		"ALTER TABLE site_sso_settings ADD COLUMN auto_provision INTEGER NOT NULL DEFAULT 1",
+		"ALTER TABLE site_sso_settings ADD COLUMN allowed_email_domains TEXT NULL",
+		"ALTER TABLE site_sso_settings ADD COLUMN allowed_groups TEXT NULL",
+	]) {
 		try {
 			await db.unsafe(statement);
 		} catch (error) {
@@ -1667,6 +1685,7 @@ export async function migrate(): Promise<void> {
 	await ensureAdminUserSsoColumns();
 	await ensureAccessUserSsoColumns();
 	await ensureLoginAllowlistColumns();
+	await ensureSiteSsoFilterColumns();
 	await ensureSsoSessionColumns();
 	await ensureAdminSessionColumns();
 	await ensureTlsSettingsColumns();

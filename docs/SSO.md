@@ -21,7 +21,7 @@ BurrowGate uses [`@rabbit-company/oidc`](https://github.com/Rabbit-Company/OIDC-
 1. BurrowGate fetches `<issuer>/.well-known/openid-configuration` to discover the authorization, token, JWKS, and userinfo endpoints, and checks that the document names the configured issuer.
 2. The login button starts an authorization-code flow with PKCE (S256), a random `state`, and a random `nonce`.
 3. On callback, BurrowGate checks the `iss` parameter when the provider sends one, exchanges the code for an ID token (sending the client secret in the request body, `client_secret_post`), verifies its signature against the provider's published JWKS, and checks the issuer, audience, expiry, and nonce. It then reads the userinfo endpoint when the provider has one, so providers that leave `email` out of the ID token still work.
-4. The verified `sub` (subject) claim is the durable identity key. On first login, BurrowGate looks for an existing local account with a matching email and links it. Otherwise it provisions a new account using the ID token's `email` claim as the username.
+4. The verified `sub` (subject) claim is the durable identity key. For access lists it is stored together with the issuer, so the same subject from another provider is a different person. On first login, BurrowGate looks for an existing local account with a matching email and links it. Otherwise it provisions a new account using the ID token's `email` claim as the username.
 5. A normal BurrowGate session is issued exactly as it would be after a password + two-factor login. SSO only replaces the credential-verification step.
 
 The provider must return an `email` claim, in the ID token or from the userinfo endpoint, because BurrowGate has no other stable identifier to name new accounts.
@@ -31,9 +31,24 @@ The issuer and BurrowGate's callback address must use HTTPS. Plain HTTP is accep
 ## Provisioning
 
 - New dashboard accounts are created with the **Member** role and no site or stream permissions. An administrator must grant access from the Users panel before the account can see anything.
-- New access-list accounts are created and assigned to the site the user signed in through, the same as if an administrator had added them manually.
+- New access-list accounts are created and assigned to the site the user signed in through, the same as if an administrator had added them manually. The section below limits who gets one.
+- An existing access-list account is linked by email only when it already belongs to the site the user signs in through and the provider confirms the address is verified.
+- An account that exists on another site does not join this site by signing in. An administrator, or a dashboard member who manages both sites, adds it with **Add users from another site** first. A password or API token that was set on one site can therefore not reach another site unnoticed.
+- A link made before version 1.61 has no stored issuer. The issuer is recorded the next time the user signs in on a site the account belongs to.
 - SSO-provisioned accounts skip local two-factor enrollment (TOTP or WebAuthn). The identity provider is treated as the second factor.
 - BurrowGate does not deprovision accounts automatically. Removing a user at the identity provider does not disable their BurrowGate account (disable it from the dashboard).
+
+## Who can sign in to a site
+
+Without a filter, every account the provider accepts can sign in to the site and gets an access-list account on first sign-in. That is fine for a provider that only holds your own people. With a public provider such as Google or GitHub it opens the site to anyone with an account there. The site's single sign-on card shows a warning while it is set up that way.
+
+Three settings on the card narrow it down:
+
+- **Create accounts automatically:** turn it off to let in only users that are already on the site's access list. An account is matched by its linked identity or by a verified email address equal to the username.
+- **Allowed email domains:** one domain per line. Only accounts with a verified email address in one of the domains can sign in.
+- **Allowed groups:** one group per line. Only accounts with one of the groups in their `groups` claim can sign in. Most providers send that claim only when the `groups` scope is requested, so add it to the scopes field.
+
+The filters apply on every sign-in, also for accounts that were created earlier. With both filters set, an account must pass both. A refused sign-in creates no account and no session. Dashboard single sign-on is not affected by these settings. It never grants access by itself, because new dashboard accounts start without permissions.
 
 ## Enforcement
 

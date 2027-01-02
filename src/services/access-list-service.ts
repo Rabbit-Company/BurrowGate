@@ -7,6 +7,8 @@ import { decryptSecret, encryptSecret } from "./secret-encryption-service.ts";
 import { asnForStorage, countryCodeForStorage } from "./geoip-service.ts";
 import { Logger } from "../logger.ts";
 import { normalizeAllowlist, serializeAllowlist, signInAllowedFrom, storedAllowlist } from "./login-allowlist-service.ts";
+import { ACCESS_API_TOKEN_PREFIX, markAccessApiTokenRequest } from "./api-token-service.ts";
+import { speedLimitVisitorKey } from "./speed-limit-service.ts";
 
 export interface AccessUserInput {
 	username?: unknown;
@@ -29,6 +31,11 @@ export interface AccessUserView {
 	apiTokenEnabled: boolean;
 	apiTokenCreatedAt: number | null;
 	allowedIps: string[];
+	managed: boolean;
+}
+
+export interface AccessListScope {
+	managedSiteIds: ReadonlySet<string>;
 }
 
 export interface AccessListView {
@@ -162,14 +169,23 @@ function userView(user: AccessUserRecord & { site_count?: number | string }, sit
 		apiTokenEnabled: user.api_token_hash !== null,
 		apiTokenCreatedAt: user.api_token_created_at !== null ? Number(user.api_token_created_at) : null,
 		allowedIps: storedAllowlist(user.allowed_ips),
+		managed: true,
 	};
 }
+
+export async function accessUserIsManagedBy(scope: AccessListScope | null, userId: string): Promise<boolean> {
+	if (!scope) return true;
+	return (await repository.accessSiteIdsForUser(userId)).every((siteId) => scope.managedSiteIds.has(siteId));
+}
+
+export const SHARED_ACCESS_USER_MESSAGE =
+	"This user also belongs to sites you do not manage. Only an administrator can change the account, and you can still remove it from this site.";
 
 async function activeUserCount(siteId: string, excludedUserId?: string): Promise<number> {
 	return (await repository.accessUsersForSite(siteId)).filter((user) => user.enabled === 1 && user.id !== excludedUserId).length;
 }
 
-export async function accessListView(siteId: string): Promise<AccessListView> {
+export async function accessListView(siteId: string, scope: AccessListScope | null = null): Promise<AccessListView> {
 	const [settings, users, available] = await Promise.all([
 		repository.ensureAccessSettings(siteId),
 		repository.accessUsersForSite(siteId),
@@ -181,6 +197,13 @@ export async function accessListView(siteId: string): Promise<AccessListView> {
 		siteIds.set(user.id, await repository.accessSiteIdsForUser(user.id));
 		webauthnCounts.set(user.id, (await repository.accessWebauthnCredentialsForUserAndSite(user.id, siteId)).length);
 	}
+	const scopedView = (user: AccessUserRecord & { site_count?: number | string }): AccessUserView => {
+		const all = siteIds.get(user.id) ?? [];
+		return {
+			...userView(user, scope ? all.filter((id) => id === siteId || scope.managedSiteIds.has(id)) : all, webauthnCounts.get(user.id)),
+			managed: !scope || all.every((id) => scope.managedSiteIds.has(id)),
+		};
+	};
 	return {
 		settings: {
 			enabled: settings.enabled === 1,
@@ -189,8 +212,10 @@ export async function accessListView(siteId: string): Promise<AccessListView> {
 			sessionVerificationTokenCreatedAt:
 				settings.session_verification_token_created_at !== null ? Number(settings.session_verification_token_created_at) : null,
 		},
-		users: users.map((user) => userView(user, siteIds.get(user.id), webauthnCounts.get(user.id))),
-		availableUsers: available.map((user) => userView(user, siteIds.get(user.id), webauthnCounts.get(user.id))),
+		users: users.map((user) => scopedView(user)),
+		availableUsers: available
+			.filter((user) => !scope || (siteIds.get(user.id) ?? []).some((id) => scope.managedSiteIds.has(id)))
+			.map((user) => scopedView(user)),
 	};
 }
 
@@ -236,6 +261,7 @@ export async function createAccessUser(siteId: string, input: AccessUserInput): 
 		api_token_hash: null,
 		api_token_created_at: null,
 		sso_subject: null,
+		sso_issuer: null,
 		auth_source: "password",
 		allowed_ips: allowedIps,
 	};
@@ -244,12 +270,15 @@ export async function createAccessUser(siteId: string, input: AccessUserInput): 
 	return userView(user);
 }
 
-export async function importAccessUsers(siteId: string, userIds: unknown): Promise<number> {
+export async function importAccessUsers(siteId: string, userIds: unknown, scope: AccessListScope | null = null): Promise<number> {
 	if (!Array.isArray(userIds) || userIds.length === 0) throw new Error("Select at least one user to add");
 	let imported = 0;
 	for (const rawId of [...new Set(userIds.map((value) => String(value)))]) {
 		const user = await repository.accessUserById(rawId);
 		if (!user) throw new Error("One of the selected users no longer exists");
+		if (scope && !(await repository.accessSiteIdsForUser(user.id)).some((id) => scope.managedSiteIds.has(id))) {
+			throw new Error("One of the selected users no longer exists");
+		}
 		if (await repository.accessUserForSite(siteId, user.id)) continue;
 		await repository.assignAccessUser(siteId, user.id);
 		imported += 1;
@@ -302,7 +331,7 @@ export async function removeAccessUser(siteId: string, userId: string): Promise<
 }
 
 function failureKeys(siteId: string, ip: string): string[] {
-	return [`site:${siteId}:ip:${ip}`];
+	return [`site:${siteId}:ip:${speedLimitVisitorKey(ip)}`];
 }
 
 export async function authenticateAccessUser(
@@ -323,18 +352,15 @@ export async function authenticateAccessUser(
 	const keys = failureKeys(siteId, ip);
 	const retryAfterSeconds = loginFailures.status(keys, now);
 	if (retryAfterSeconds > 0) return { user: null, retryAfterSeconds };
+	loginFailures.record(keys, now);
 	const user = await repository.accessUserForSiteByUsername(siteId, username);
 	dummyHash ??= Bun.password.hash("burrowgate-dummy-access-password", { algorithm: "argon2id" });
 	const valid = await Bun.password.verify(password, user?.password_hash ?? (await dummyHash));
 	if (user && !signInAllowedFrom(user.allowed_ips, ip)) {
 		Logger.warn("Access-list sign-in blocked by the IP allowlist", { siteId, ip, userId: user.id, username: user.username, passwordCorrect: valid });
-		loginFailures.record(keys, now);
 		return { user: null, retryAfterSeconds: 0 };
 	}
-	if (!valid || !user || user.enabled !== 1) {
-		loginFailures.record(keys, now);
-		return { user: null, retryAfterSeconds: 0 };
-	}
+	if (!valid || !user || user.enabled !== 1) return { user: null, retryAfterSeconds: 0 };
 	loginFailures.clear(keys);
 	return { user, retryAfterSeconds: 0 };
 }
@@ -556,7 +582,7 @@ export async function resetAccessUserTwoFactor(siteId: string, userId: string): 
 export async function generateAccessUserApiToken(siteId: string, userId: string): Promise<{ view: AccessUserView; token: string }> {
 	const existing = await repository.accessUserForSite(siteId, userId);
 	if (!existing) throw new Error("Access user not found");
-	const token = randomToken(32);
+	const token = `${ACCESS_API_TOKEN_PREFIX}${randomToken(32)}`;
 	await repository.updateAccessUser({
 		...existing,
 		api_token_hash: await sha256Hex(token),
@@ -589,6 +615,7 @@ export async function resolveApiTokenAccess(
 	if (!header?.startsWith("Bearer ")) return null;
 	const user = await accessUserByApiToken(header.slice(7));
 	if (!user) return null;
+	markAccessApiTokenRequest(request);
 	if (!(await repository.accessUserForSite(site.id, user.id))) return null;
 	const now = Date.now();
 	const existing = await repository.activeAccessSessionForUser(site.id, user.id, now);

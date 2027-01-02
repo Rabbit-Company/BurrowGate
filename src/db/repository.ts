@@ -708,6 +708,7 @@ const ACCESS_USER_MUTABLE_FIELDS = [
 	"api_token_hash",
 	"api_token_created_at",
 	"sso_subject",
+	"sso_issuer",
 	"auth_source",
 	"allowed_ips",
 ] as const;
@@ -1551,15 +1552,15 @@ export const repository = {
 	},
 	async insertAccessUser(user: AccessUserRecord): Promise<void> {
 		await db.begin(async (transaction) => {
-			await transaction`INSERT INTO access_users (id,username,password_hash,enabled,created_at,updated_at,totp_required,totp_secret_encrypted,totp_enrolled_at,api_token_hash,api_token_created_at,sso_subject,auth_source,allowed_ips)
-			VALUES (${user.id},${user.username},${user.password_hash},${user.enabled},${user.created_at},${user.updated_at},${user.totp_required},${user.totp_secret_encrypted},${user.totp_enrolled_at},${user.api_token_hash},${user.api_token_created_at},${user.sso_subject},${user.auth_source},${user.allowed_ips ?? null})`;
+			await transaction`INSERT INTO access_users (id,username,password_hash,enabled,created_at,updated_at,totp_required,totp_secret_encrypted,totp_enrolled_at,api_token_hash,api_token_created_at,sso_subject,sso_issuer,auth_source,allowed_ips)
+			VALUES (${user.id},${user.username},${user.password_hash},${user.enabled},${user.created_at},${user.updated_at},${user.totp_required},${user.totp_secret_encrypted},${user.totp_enrolled_at},${user.api_token_hash},${user.api_token_created_at},${user.sso_subject},${user.sso_issuer ?? null},${user.auth_source},${user.allowed_ips ?? null})`;
 			await replicateSessionChange(transaction, "access_user", user.id, "insert", user);
 		});
 	},
 	async updateAccessUser(user: AccessUserRecord): Promise<void> {
 		await db.begin(async (transaction) => {
 			const existing = (await transaction`SELECT * FROM access_users WHERE id=${user.id} LIMIT 1`) as AccessUserRecord[];
-			await transaction`UPDATE access_users SET username=${user.username},password_hash=${user.password_hash},enabled=${user.enabled},updated_at=${user.updated_at},totp_required=${user.totp_required},totp_secret_encrypted=${user.totp_secret_encrypted},totp_enrolled_at=${user.totp_enrolled_at},api_token_hash=${user.api_token_hash},api_token_created_at=${user.api_token_created_at},sso_subject=${user.sso_subject},auth_source=${user.auth_source},allowed_ips=${user.allowed_ips ?? null} WHERE id=${user.id}`;
+			await transaction`UPDATE access_users SET username=${user.username},password_hash=${user.password_hash},enabled=${user.enabled},updated_at=${user.updated_at},totp_required=${user.totp_required},totp_secret_encrypted=${user.totp_secret_encrypted},totp_enrolled_at=${user.totp_enrolled_at},api_token_hash=${user.api_token_hash},api_token_created_at=${user.api_token_created_at},sso_subject=${user.sso_subject},sso_issuer=${user.sso_issuer ?? null},auth_source=${user.auth_source},allowed_ips=${user.allowed_ips ?? null} WHERE id=${user.id}`;
 			const patch = relayFieldPatch(
 				existing[0] as unknown as Record<string, unknown> | undefined,
 				user as unknown as Record<string, unknown>,
@@ -1572,9 +1573,10 @@ export const repository = {
 		const rows = (await db`SELECT * FROM access_users WHERE api_token_hash=${hash} LIMIT 1`) as AccessUserRecord[];
 		return rows[0] ?? null;
 	},
-	async accessUserBySsoSubject(subject: string): Promise<AccessUserRecord | null> {
-		const rows = (await db`SELECT * FROM access_users WHERE sso_subject=${subject} LIMIT 1`) as AccessUserRecord[];
-		return rows[0] ?? null;
+	async accessUsersBySsoSubject(subject: string, issuer: string): Promise<AccessUserRecord[]> {
+		const rows =
+			(await db`SELECT * FROM access_users WHERE sso_subject=${subject} AND (sso_issuer=${issuer} OR sso_issuer IS NULL OR sso_issuer='') ORDER BY created_at ASC LIMIT 100`) as AccessUserRecord[];
+		return rows.filter((row) => row.sso_subject === subject && (!row.sso_issuer || row.sso_issuer === issuer));
 	},
 	async deleteAccessUser(userId: string): Promise<void> {
 		await db.begin(async (transaction) => {
@@ -1658,6 +1660,16 @@ export const repository = {
 			const existing = (await transaction`SELECT * FROM access_sessions WHERE id=${id} AND revoked_at IS NULL LIMIT 1`) as AccessSessionRecord[];
 			await transaction`UPDATE access_sessions SET revoked_at=${now} WHERE id=${id} AND revoked_at IS NULL`;
 			if (existing[0]) await replicateSessionChange(transaction, "access_session", id, "update", { ...existing[0], revoked_at: now });
+		});
+	},
+	async rotateSessionToken(id: string, siteId: string, tokenHash: string, now: number): Promise<boolean> {
+		return await db.begin(async (transaction) => {
+			const existing =
+				(await transaction`SELECT * FROM access_sessions WHERE id=${id} AND site_id=${siteId} AND revoked_at IS NULL AND expires_at > ${now} LIMIT 1`) as AccessSessionRecord[];
+			if (!existing[0]) return false;
+			await transaction`UPDATE access_sessions SET token_hash=${tokenHash} WHERE id=${id} AND site_id=${siteId}`;
+			await replicateSessionChange(transaction, "access_session", id, "update", { ...existing[0], token_hash: tokenHash });
+			return true;
 		});
 	},
 	async revokeSessionForSite(id: string, siteId: string, now: number): Promise<void> {
@@ -4829,12 +4841,15 @@ export const repository = {
 			client_secret_encrypted: null,
 			scopes: "openid email profile",
 			button_label: "Single sign-on",
+			auto_provision: 1,
+			allowed_email_domains: null,
+			allowed_groups: null,
 			created_at: now,
 			updated_at: now,
 		};
 		if (!clusterLeads()) return settings;
 		try {
-			await db`INSERT INTO site_sso_settings (site_id,enabled,enforce_sso,issuer_url,client_id,client_secret_encrypted,scopes,button_label,created_at,updated_at) VALUES (${settings.site_id},${settings.enabled},${settings.enforce_sso},${settings.issuer_url},${settings.client_id},${settings.client_secret_encrypted},${settings.scopes},${settings.button_label},${settings.created_at},${settings.updated_at})`;
+			await db`INSERT INTO site_sso_settings (site_id,enabled,enforce_sso,issuer_url,client_id,client_secret_encrypted,scopes,button_label,auto_provision,allowed_email_domains,allowed_groups,created_at,updated_at) VALUES (${settings.site_id},${settings.enabled},${settings.enforce_sso},${settings.issuer_url},${settings.client_id},${settings.client_secret_encrypted},${settings.scopes},${settings.button_label},${settings.auto_provision},${settings.allowed_email_domains},${settings.allowed_groups},${settings.created_at},${settings.updated_at})`;
 		} catch {
 			return (await this.siteSsoSettings(siteId)) ?? settings;
 		}
@@ -4844,9 +4859,9 @@ export const repository = {
 		const existing = await this.siteSsoSettings(settings.site_id);
 		await db.begin(async (transaction) => {
 			if (existing) {
-				await transaction`UPDATE site_sso_settings SET enabled=${settings.enabled},enforce_sso=${settings.enforce_sso},issuer_url=${settings.issuer_url},client_id=${settings.client_id},client_secret_encrypted=${settings.client_secret_encrypted},scopes=${settings.scopes},button_label=${settings.button_label},updated_at=${settings.updated_at} WHERE site_id=${settings.site_id}`;
+				await transaction`UPDATE site_sso_settings SET enabled=${settings.enabled},enforce_sso=${settings.enforce_sso},issuer_url=${settings.issuer_url},client_id=${settings.client_id},client_secret_encrypted=${settings.client_secret_encrypted},scopes=${settings.scopes},button_label=${settings.button_label},auto_provision=${settings.auto_provision},allowed_email_domains=${settings.allowed_email_domains},allowed_groups=${settings.allowed_groups},updated_at=${settings.updated_at} WHERE site_id=${settings.site_id}`;
 			} else {
-				await transaction`INSERT INTO site_sso_settings (site_id,enabled,enforce_sso,issuer_url,client_id,client_secret_encrypted,scopes,button_label,created_at,updated_at) VALUES (${settings.site_id},${settings.enabled},${settings.enforce_sso},${settings.issuer_url},${settings.client_id},${settings.client_secret_encrypted},${settings.scopes},${settings.button_label},${settings.created_at},${settings.updated_at})`;
+				await transaction`INSERT INTO site_sso_settings (site_id,enabled,enforce_sso,issuer_url,client_id,client_secret_encrypted,scopes,button_label,auto_provision,allowed_email_domains,allowed_groups,created_at,updated_at) VALUES (${settings.site_id},${settings.enabled},${settings.enforce_sso},${settings.issuer_url},${settings.client_id},${settings.client_secret_encrypted},${settings.scopes},${settings.button_label},${settings.auto_provision},${settings.allowed_email_domains},${settings.allowed_groups},${settings.created_at},${settings.updated_at})`;
 			}
 			await appendChangelogEntry(transaction, "site_sso_settings", settings.site_id, existing ? "update" : "insert", settings);
 		});
@@ -5352,6 +5367,7 @@ const CLUSTER_WRITE_METHOD_NAMES = [
 	"deleteAllAccessWebauthnCredentialsForUser",
 	"revokeSession",
 	"revokeSessionForSite",
+	"rotateSessionToken",
 	"insertRule",
 	"deleteRule",
 	"deleteRuleForSite",

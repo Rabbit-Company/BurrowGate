@@ -3,7 +3,7 @@ import { logger } from "@rabbit-company/web-middleware/logger";
 import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
 import { getClientIp, ipExtract, type IpExtractionPreset } from "@rabbit-company/web-middleware/ip-extract";
 import { challengeRegistry } from "./challenges/index.ts";
-import { SUPPORTED_IP_EXTRACTION_PRESETS, config, requestIsSecure, supportedIpExtractionPreset, withRequestTransport } from "./config.ts";
+import { SUPPORTED_IP_EXTRACTION_PRESETS, config, dashboardHostAllowed, requestIsSecure, supportedIpExtractionPreset, withRequestTransport } from "./config.ts";
 import { migrate } from "./db/migrate.ts";
 import { repository } from "./db/repository.ts";
 import { registerAdminRoutes } from "./routes/admin-routes.ts";
@@ -226,6 +226,12 @@ app.use(async (ctx, next) => {
 		clusterRuntime.rememberClient(ctx.req, ctx.clientIp);
 		return await next();
 	});
+});
+app.use(async (ctx, next) => {
+	if (isDashboardRequest(ctx.req) && !clusterRuntime.forwardedClient(ctx.req) && !dashboardHostAllowed(requestHost(ctx.req))) {
+		return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+	}
+	return await next();
 });
 app.use(
 	logger({

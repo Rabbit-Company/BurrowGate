@@ -4,7 +4,13 @@ import { cookieCanBeIssuedForRequest, insecureCookieConfigurationMessage } from 
 import { repository } from "../db/repository.ts";
 import { currentStep, verifyFlow } from "../services/challenge-service.ts";
 import { challengePageCsp, renderChallengePage } from "../services/challenge-page-service.ts";
-import { htmlResponse, jsonResponse, readJsonObject } from "../utils/http.ts";
+import { resolveSiteForHost } from "../services/site-service.ts";
+import { htmlResponse, jsonResponse, normalizeHost, readJsonObject, requestHost } from "../utils/http.ts";
+
+async function flowBelongsToRequestHost(ctx: { req: Request; state?: { site?: { id: string } } }, siteId: string): Promise<boolean> {
+	const site = ctx.state?.site ?? (await resolveSiteForHost(normalizeHost(requestHost(ctx.req))));
+	return site?.id === siteId;
+}
 
 export function registerChallengeRoutes(app: Web<any>): void {
 	app.get("/_burrowgate/api/challenge/state", async (ctx) => {
@@ -12,6 +18,7 @@ export function registerChallengeRoutes(app: Web<any>): void {
 		if (!flowId) return jsonResponse({ error: "Missing flow" }, 400);
 		const flow = await repository.flow(flowId);
 		if (!flow || flow.status !== "pending" || flow.expires_at <= Date.now()) return jsonResponse({ error: "Challenge expired" }, 410);
+		if (!(await flowBelongsToRequestHost(ctx, flow.site_id))) return jsonResponse({ error: "Challenge expired" }, 410);
 		const step = await currentStep(flow);
 		const provider = challengeRegistry.get(step.provider);
 		return jsonResponse({
@@ -31,6 +38,7 @@ export function registerChallengeRoutes(app: Web<any>): void {
 		const flow = await repository.flow(flowId);
 		if (!flow || flow.status !== "pending" || flow.expires_at <= Date.now())
 			return htmlResponse("This challenge expired. Return to the website and try again.", 410);
+		if (!(await flowBelongsToRequestHost(ctx, flow.site_id))) return htmlResponse("This challenge expired. Return to the website and try again.", 410);
 		const step = await currentStep(flow);
 		const site = await repository.siteById(flow.site_id);
 		if (!site) return htmlResponse("This challenge expired. Return to the website and try again.", 410);
@@ -46,6 +54,8 @@ export function registerChallengeRoutes(app: Web<any>): void {
 		if (!body) return jsonResponse({ reason: "Invalid JSON" }, 400);
 		const { flowId, answer } = body;
 		if (typeof flowId !== "string" || !flowId) return jsonResponse({ reason: "Missing flowId" }, 400);
+		const flow = await repository.flow(flowId);
+		if (flow && !(await flowBelongsToRequestHost(ctx, flow.site_id))) return jsonResponse({ reason: "Challenge expired" }, 400);
 		const result = await verifyFlow(ctx.req, flowId, answer);
 		const headers = result.cookie ? { "set-cookie": result.cookie } : undefined;
 		return jsonResponse(

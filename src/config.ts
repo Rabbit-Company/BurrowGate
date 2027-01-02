@@ -99,6 +99,18 @@ function logLevel(value: string | undefined): "error" | "warn" | "audit" | "info
 	throw new Error("BG_LOG_LEVEL must be error, warn, audit, info, http, debug, verbose, or silly");
 }
 
+function dashboardHostname(host: string): string {
+	const raw = host.trim();
+	if (!raw || raw.includes("://")) return "";
+	try {
+		const parsed = new URL(`http://${raw}`);
+		if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) return "";
+		return parsed.hostname.toLowerCase().replace(/\.$/u, "");
+	} catch {
+		return "";
+	}
+}
+
 export const config = {
 	environment: process.env.BG_ENV ?? "production",
 	host: process.env.BG_HOST ?? "0.0.0.0",
@@ -284,6 +296,14 @@ export const config = {
 		sessionTtlSeconds: envNumber("BG_ADMIN_SESSION_TTL_SECONDS", 28_800, 300, 604_800),
 		loginMaxFailureKeys: envNumber("BG_ADMIN_LOGIN_MAX_FAILURE_KEYS", 10_000, 100, 1_000_000),
 		allowlistResetUsername: process.env.BG_ADMIN_ALLOWLIST_RESET?.trim().toLowerCase() || "",
+		hosts: (process.env.BG_ADMIN_HOSTS ?? "")
+			.split(/[\s,]+/u)
+			.filter(Boolean)
+			.map((host) => {
+				const hostname = dashboardHostname(host);
+				if (!hostname) throw new Error(`BG_ADMIN_HOSTS contains "${host}", which is not a hostname. Use hostnames without a scheme or path.`);
+				return hostname;
+			}),
 		pendingLoginTtlSeconds: envNumber("BG_ADMIN_PENDING_LOGIN_TTL_SECONDS", 300, 60, 3_600),
 	},
 	staticSites: {
@@ -340,6 +360,23 @@ export function visitorCookieName(secure: boolean): string {
 
 export function adminCookieName(secure: boolean): string {
 	return secure ? "__Host-bg_admin" : "bg_admin";
+}
+
+export function isDashboardHost(host: string): boolean {
+	const hostname = dashboardHostname(host);
+	return hostname !== "" && config.admin.hosts.includes(hostname);
+}
+
+export function dashboardHostAllowed(host: string): boolean {
+	return config.admin.hosts.length === 0 || isDashboardHost(host);
+}
+
+export function acceptedVisitorCookieNames(request: Request): readonly string[] {
+	return [visitorCookieName(secureCookieForRequest(request))];
+}
+
+export function acceptedAdminCookieNames(request: Request): readonly string[] {
+	return [adminCookieName(secureCookieForRequest(request))];
 }
 
 export const visitorCookieNames = ["__Host-bg_session", "bg_session"] as const;

@@ -43,7 +43,7 @@ describe("access-list import requires manage permission on the target site", () 
 		expect(await response.json()).toEqual({ error: "Forbidden" });
 	});
 
-	test("a member with manage access can import users", async () => {
+	test("a member who manages both sites can import users", async () => {
 		const site = (
 			await createSite({ name: "Import perms manager site", publicHost: `import-mgr-${crypto.randomUUID()}.test`, originUrl: "http://origin.test" })
 		).site;
@@ -52,7 +52,15 @@ describe("access-list import requires manage permission on the target site", () 
 		).site;
 		const importable = await createAccessUser(source.id, { username: `importable-b-${crypto.randomUUID()}`, password: "password123" });
 		const manager = await createAdminUser(
-			{ username: `manager-${crypto.randomUUID()}`, password: "password123", role: "member", sitePermissions: [{ siteId: site.id, level: "manager" }] },
+			{
+				username: `manager-${crypto.randomUUID()}`,
+				password: "password123",
+				role: "member",
+				sitePermissions: [
+					{ siteId: site.id, level: "manager" },
+					{ siteId: source.id, level: "manager" },
+				],
+			},
 			"test-suite",
 		);
 		const cookie = await sessionCookie(manager.username, manager.id);

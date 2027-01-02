@@ -86,9 +86,11 @@ describe("OpenAPI admin document", () => {
 		const user = await createAdminUser({ username: `openapi-origin-${crypto.randomUUID()}`, password: "password123", role: "administrator" }, "test-suite");
 		const { cookie } = await createAdminSession(new Request("http://admin.test/"), user.username, user.id);
 		const headers = { cookie: cookie.split(";")[0]! };
+		const secure = await createAdminSession(new Request("https://api.example.test:8443/"), user.username, user.id);
+		const secureHeaders = { cookie: secure.cookie.split(";")[0]! };
 
 		const secureResponse = await withRequestTransport("https", () =>
-			app.handle(new Request("http://api.example.test:8443/_burrowgate/api/admin/openapi.json", { headers })),
+			app.handle(new Request("http://api.example.test:8443/_burrowgate/api/admin/openapi.json", { headers: secureHeaders })),
 		);
 		const secureDoc = (await secureResponse.json()) as ReturnType<typeof buildOpenApiDocument>;
 		expect(secureDoc.servers[0]?.url).toBe("https://api.example.test:8443");

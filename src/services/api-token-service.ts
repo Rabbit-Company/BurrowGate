@@ -9,6 +9,25 @@ export class ApiTokenValidationError extends Error {}
 const TOKEN_PREFIX: Record<ApiTokenRecord["scope"], string> = { monitoring: "bgro_", full: "bgat_" };
 const FULL_ACCESS_TOKEN_PATTERN = /^Bearer (bgat_[A-Za-z0-9_-]{43})$/i;
 const FULL_ACCESS_CREDENTIAL_PATTERN = /^Bearer\s+bgat_/i;
+const accessApiTokenRequests = new WeakSet<Request>();
+
+export const ACCESS_API_TOKEN_PREFIX = "bgal_";
+
+export function markAccessApiTokenRequest(request: Request): void {
+	accessApiTokenRequests.add(request);
+}
+
+export function requestCarriesAccessApiToken(request: Request): boolean {
+	return accessApiTokenRequests.has(request);
+}
+
+const LEGACY_ACCESS_API_TOKEN = /^Bearer\s+([A-Za-z0-9_-]{43})$/;
+
+export async function authorizationIsLegacyAccessApiToken(authorization: string): Promise<boolean> {
+	const match = LEGACY_ACCESS_API_TOKEN.exec(authorization);
+	if (!match) return false;
+	return (await repository.accessUserByApiTokenHash(await sha256Hex(match[1]!))) !== null;
+}
 
 export function apiTokenView(record: ApiTokenRecord) {
 	return {

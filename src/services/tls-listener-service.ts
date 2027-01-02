@@ -73,7 +73,7 @@ export class TlsListenerManager {
 		if (isWebSocketUpgrade(request)) {
 			// Bun requires the original Request object for server.upgrade(). Pass the
 			// listener transport separately rather than cloning the upgrade request.
-			return await handleWebSocketUpgrade(request, server, transport);
+			return await withRequestTransport(transport, async () => await handleWebSocketUpgrade(request, server, transport));
 		}
 		const web = this.app as unknown as BunWebApplication;
 		return await withRequestTransport(transport, async () => await withConnectionControl(control, async () => await web.handleBun(request, server)));

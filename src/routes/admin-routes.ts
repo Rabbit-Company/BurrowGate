@@ -9,6 +9,7 @@ import {
 	config,
 	cookieCanBeIssuedForRequest,
 	insecureCookieConfigurationMessage,
+	isDashboardHost,
 	requestTransport,
 	secureCookieForRequest,
 } from "../config.ts";
@@ -51,6 +52,7 @@ import { buildAuthenticationOptions, buildRegistrationOptions, verifyAuthenticat
 import { adminSessionTokens, createAdminSession, getAdminSession } from "../services/session-service.ts";
 import {
 	createSite,
+	normalizePublicHost,
 	parseDefaultNetworkAction,
 	siteNotificationPolicy,
 	siteView,
@@ -87,7 +89,10 @@ import {
 	pendingOrFailedChangeFor,
 } from "../services/pending-change-service.ts";
 import {
+	SHARED_ACCESS_USER_MESSAGE,
 	accessListView,
+	accessUserIsManagedBy,
+	type AccessListScope,
 	createAccessUser,
 	generateSessionVerificationToken,
 	generateAccessUserApiToken,
@@ -398,6 +403,31 @@ function originTunnelChangeDenied(
 	const fromHome = tunnelRateBps(input.tunnelFromHomeMbps, Number(existing.tunnel_from_home_bps ?? 0), "The speed limit from home");
 	if (toHome !== Number(existing.tunnel_to_home_bps ?? 0) || fromHome !== Number(existing.tunnel_from_home_bps ?? 0)) {
 		return jsonResponse({ error: "Only administrators can change the speed limits of an origin on a tunnel" }, 403);
+	}
+	return null;
+}
+
+function hostnameOfPublicHost(host: string): string {
+	try {
+		return new URL(`http://${host}`).hostname.toLowerCase().replace(/\.$/u, "");
+	} catch {
+		return "";
+	}
+}
+
+async function publicHostChangeDenied(siteId: string, value: unknown): Promise<string | null> {
+	let requested: string;
+	try {
+		requested = normalizePublicHost(value);
+	} catch {
+		return null;
+	}
+	const sites = await repository.allSites();
+	if (sites.find((site) => site.id === siteId)?.public_host === requested) return null;
+	if (isDashboardHost(requested)) return "This hostname is reserved for the dashboard. Only an administrator can use it for a site.";
+	const hostname = hostnameOfPublicHost(requested);
+	if (hostname && sites.some((site) => site.id !== siteId && hostnameOfPublicHost(site.public_host) === hostname)) {
+		return "Another site already uses this hostname. Only an administrator can give it to a second site.";
 	}
 	return null;
 }
@@ -886,6 +916,10 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (forwarded) return forwarded;
 		try {
 			const siteInput = await parseSiteInput(ctx.req);
+			if (!isAdministrator(user) && siteInput.publicHost !== undefined) {
+				const hostDenied = await publicHostChangeDenied(ctx.params.id, siteInput.publicHost);
+				if (hostDenied) return jsonResponse({ error: hostDenied }, 403);
+			}
 			const primary = isAdministrator(user) ? null : await repository.primaryOrigin(ctx.params.id);
 			const tunnelDenied = primary ? originTunnelChangeDenied(user, primary, siteInput) : null;
 			if (tunnelDenied) return tunnelDenied;
@@ -1754,6 +1788,18 @@ export function registerAdminRoutes(app: Web<any>): void {
 		}
 	});
 
+	async function accessListScope(user: AuthenticatedAdmin): Promise<AccessListScope | null> {
+		if (isAdministrator(user)) return null;
+		const permissions = await repository.adminSitePermissionsForUser(user.id);
+		return { managedSiteIds: new Set(permissions.filter((permission) => permission.level === "manager").map((permission) => permission.site_id)) };
+	}
+
+	async function sharedAccessUserDenied(user: AuthenticatedAdmin, siteId: string, accessUserId: string): Promise<Response | null> {
+		const scope = await accessListScope(user);
+		if (!scope || !(await repository.accessUserForSite(siteId, accessUserId))) return null;
+		return (await accessUserIsManagedBy(scope, accessUserId)) ? null : jsonResponse({ error: SHARED_ACCESS_USER_MESSAGE }, 403);
+	}
+
 	app.get("/_burrowgate/api/admin/access-list", async (ctx) => {
 		const guarded = await guard(ctx.req);
 		if (guarded instanceof Response) return guarded;
@@ -1761,7 +1807,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		const selection = await selectedSite(new URL(ctx.req.url), user);
 		if (selection.error) return selection.error;
 		if (!selection.site) return jsonResponse({ error: "Create a site before configuring access authentication" }, 400);
-		return jsonResponse(await accessListView(selection.site.id));
+		return jsonResponse(await accessListView(selection.site.id, await accessListScope(user)));
 	});
 
 	app.addRoute("PUT", "/_burrowgate/api/admin/access-list", async (ctx) => {
@@ -1788,7 +1834,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 				summary: `Updated access-list settings for ${selection.site.name}`,
 				ip: getClientIp(ctx) ?? "unknown",
 			});
-			return jsonResponse(await accessListView(selection.site.id));
+			return jsonResponse(await accessListView(selection.site.id, await accessListScope(user)));
 		} catch (error) {
 			return jsonResponse({ error: error instanceof Error ? error.message : "Unable to update access-list settings" }, 400);
 		}
@@ -1926,6 +1972,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!selection.site) return jsonResponse({ error: "Selected site was not found" }, 404);
 		const accessUserDenied = requireLevel(await siteAccessLevel(user, selection.site.id), "manage");
 		if (accessUserDenied) return accessUserDenied;
+		const sharedDenied = await sharedAccessUserDenied(user, selection.site.id, ctx.params.id);
+		if (sharedDenied) return sharedDenied;
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		const actor = user;
@@ -1988,6 +2036,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!selection.site) return jsonResponse({ error: "Selected site was not found" }, 404);
 		const accessUserDenied = requireLevel(await siteAccessLevel(user, selection.site.id), "manage");
 		if (accessUserDenied) return accessUserDenied;
+		const sharedDenied = await sharedAccessUserDenied(user, selection.site.id, ctx.params.id);
+		if (sharedDenied) return sharedDenied;
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
@@ -2019,6 +2069,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!selection.site) return jsonResponse({ error: "Selected site was not found" }, 404);
 		const accessUserDenied = requireLevel(await siteAccessLevel(user, selection.site.id), "manage");
 		if (accessUserDenied) return accessUserDenied;
+		const sharedDenied = await sharedAccessUserDenied(user, selection.site.id, ctx.params.id);
+		if (sharedDenied) return sharedDenied;
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
@@ -2049,6 +2101,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!selection.site) return jsonResponse({ error: "Selected site was not found" }, 404);
 		const accessUserDenied = requireLevel(await siteAccessLevel(user, selection.site.id), "manage");
 		if (accessUserDenied) return accessUserDenied;
+		const sharedDenied = await sharedAccessUserDenied(user, selection.site.id, ctx.params.id);
+		if (sharedDenied) return sharedDenied;
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
@@ -2079,6 +2133,8 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (!selection.site) return jsonResponse({ error: "Selected site was not found" }, 404);
 		const accessUserDenied = requireLevel(await siteAccessLevel(user, selection.site.id), "manage");
 		if (accessUserDenied) return accessUserDenied;
+		const sharedDenied = await sharedAccessUserDenied(user, selection.site.id, ctx.params.id);
+		if (sharedDenied) return sharedDenied;
 		const forwarded = await forwardToLeaderIfFollower(ctx.req);
 		if (forwarded) return forwarded;
 		try {
@@ -2113,7 +2169,7 @@ export function registerAdminRoutes(app: Web<any>): void {
 		if (forwarded) return forwarded;
 		try {
 			const body = (await ctx.req.json()) as { userIds?: unknown };
-			const imported = await importAccessUsers(selection.site.id, body?.userIds);
+			const imported = await importAccessUsers(selection.site.id, body?.userIds, await accessListScope(user));
 			return jsonResponse({ imported }, 201);
 		} catch (error) {
 			return jsonResponse({ error: error instanceof Error ? error.message : "Unable to import access users" }, 400);

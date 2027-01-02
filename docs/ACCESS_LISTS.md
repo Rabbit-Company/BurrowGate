@@ -12,7 +12,7 @@ When access authentication is enabled, BurrowGate evaluates a request in this or
 4. Route rate limiting.
 5. The upstream proxy.
 
-The challenge is completed before a password is checked. Password attempts are additionally limited per site and IP address. They are not limited per username, so nobody can lock a member out by failing logins with that member's name. Passwords are hashed with Argon2id and verification only runs on the login endpoint. Proxied requests use the resulting opaque BurrowGate session.
+The challenge is completed before a password is checked. Password attempts are additionally limited per site and IP address, and an IPv6 /64 network counts as one address. Every attempt counts from the moment it arrives, so a burst of parallel guesses cannot pass the limit. They are not limited per username, so nobody can lock a member out by failing logins with that member's name. Passwords are hashed with Argon2id and verification only runs on the login endpoint. Proxied requests use the resulting opaque BurrowGate session.
 
 For `GET` and `HEAD`, unauthenticated browsers are redirected through the challenge and login pages. Non-replayable methods and WebSocket handshakes receive `428` with a `BurrowGate-Verification` or `BurrowGate-Login` response header so the client can complete the prerequisite before retrying.
 
@@ -24,8 +24,19 @@ Creating a user creates one global identity and assigns it to the selected site.
 - Password changes and disabling a user revoke that user's current authenticated sessions.
 - Removing a membership revokes that user's sessions for the selected site.
 - Removing the final membership permanently removes the global identity.
+- Adding a user to another site keeps the password, API token and second factor of the account. Reset them when you add an account that someone else created.
 - BurrowGate prevents an enabled access list from being left without an active user.
 - A member can be limited to signing in from certain IP addresses on every assigned site. See [Allowed IP addresses](ALLOWED_IPS.md).
+
+### Site managers and shared users
+
+An administrator can change every user. A dashboard member who only manages some sites is limited, because a password or token change applies on every site the user belongs to:
+
+- **Add users from another site** only offers users from sites that member manages.
+- A user who also belongs to a site the member does not manage is marked **Shared with other sites**. The member can remove that user from their own site. Changing the password, the username, the enabled state, two-factor settings, allowed IP addresses or the API token needs an administrator or a member who manages every site the user belongs to.
+- The list shows only the sites the member manages, so the names of other sites stay hidden.
+
+A shared user types the same password on every site it belongs to, and the manager of a site controls that site's challenge and error pages. Share a user only with sites whose managers you trust.
 
 ## Application authorization
 
@@ -36,6 +47,14 @@ Authorization: Bearer application-token
 ```
 
 Application `Basic` and `Bearer` authorization values are forwarded unchanged. `Authorization: Burrow <token>` and `X-Burrow-Token` remain BurrowGate edge credentials and are removed before proxying. An API client that needs both an application `Authorization` value and a BurrowGate session should put the BurrowGate token in `X-Burrow-Token`.
+
+### User API tokens
+
+A user can be given an API token for clients that cannot complete the login page. The client sends it as `Authorization: Bearer <token>`. BurrowGate checks the token and removes the header before the request reaches the origin, so the application never sees a credential that also works on the user's other sites. This applies to HTTP requests and WebSocket handshakes, and also when the token is sent to a site the user does not belong to.
+
+New tokens start with `bgal_`. Tokens created before version 1.61 have no prefix. They keep working and are removed from origin requests in the same way.
+
+An application that needs its own `Authorization` header from the same client cannot share it with a user API token. Use a session token in `X-Burrow-Token` for BurrowGate instead.
 
 ## Authenticated identity headers
 
@@ -140,3 +159,5 @@ Each site's access list can optionally accept sign-ins from an external OpenID C
 ## Transport security
 
 Always use HTTPS for sites with access authentication. The login session cookie is HTTP-only and follows the site's configured session lifetime. Rotating a password or revoking the session invalidates access before that lifetime ends.
+
+The session gets a new token every time a password is accepted or a sign-in completes, and the old token stops working. A session cookie that someone placed in the browser before the sign-in is therefore worthless afterwards. Over HTTPS BurrowGate only reads the `__Host-bg_session` cookie, which a browser accepts only from the exact hostname over HTTPS. The plain `bg_session` cookie is read only over HTTP. A visitor who solved the challenge over HTTP is asked once more after the site moves to HTTPS.

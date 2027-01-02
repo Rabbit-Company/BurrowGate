@@ -286,9 +286,15 @@ The default Compose configuration is production ready:
 - `network_mode: host` runs BurrowGate directly on the host network, so it binds host ports 80 and 443 (or whatever `BG_HTTP_PORT`/`BG_HTTPS_PORT` are set to) with no Docker port mapping or NAT in between
 - origins running on the same host are reachable at `localhost`/`127.0.0.1` with no extra Docker networking configuration
 - runtime data is stored in the `./data` directory
-- `NET_BIND_SERVICE` is added for low-port binding, and `NET_ADMIN` for the optional local-nftables Firewall Sync provider (see [`docs/FIREWALL_SYNC.md`](docs/FIREWALL_SYNC.md)). Both are scoped to specific binaries via file capabilities (`setcap`) in the image rather than left on the container's main process
+- BurrowGate runs as the unprivileged `bun` user (UID and GID 1000). The container starts as root only to hand the data directory to that user, then drops to it before BurrowGate starts. Set `PUID` and `PGID` to run it under other IDs, for example those of the host user that owns `./data`
+- `NET_BIND_SERVICE` is added for low-port binding, and `NET_ADMIN` for the optional local-nftables Firewall Sync provider (see [`docs/FIREWALL_SYNC.md`](docs/FIREWALL_SYNC.md)). File capabilities (`setcap`) in the image give the first one to the `bun` binary and the second one to the `nft` binary only, so the BurrowGate process itself cannot change the host network
+- the image installs its dependencies from `bun.lock` with `--frozen-lockfile`, so a build always gets the versions that were tested
 
 Host networking only works on Linux Docker hosts (the only supported deployment target) and gives the container full access to the host's network interfaces, so firewall the host as if BurrowGate's configured ports were running outside of Docker.
+
+On the first start after an upgrade from 1.60 or older, the files in `./data` change owner to UID 1000, or to `PUID` and `PGID` when they are set. The `crowdsec-engine` and `geoip` folders inside `./data` belong to other containers and keep their owner. The owner is corrected again whenever those values change. Files that BurrowGate reads from other mounted folders, such as a static site folder, must be readable by that user. Set `PUID=0` to keep the old behaviour and run BurrowGate as root inside the container.
+
+Two hardened setups behave differently. With `security_opt: no-new-privileges` BurrowGate still binds ports 80 and 443 as the `bun` user, but the `nft` binary loses its capability, so the local-nftables Firewall Sync provider needs `PUID=0`. With `cap_drop: ALL` the container is not allowed to switch users, so BurrowGate keeps running as root with only the capabilities you add back and says so in the log.
 
 An `.env` file is optional. Copy the example file only when overriding defaults:
 
@@ -341,81 +347,95 @@ BurrowGate checks GitHub Releases for a newer stable version every hour (`BG_UPD
 
 ## Configuration
 
-| Variable                                  | Default                              | Description                                                                                     |
-| ----------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `BG_ENV`                                  | `production`                         | Runtime environment                                                                             |
-| `BG_HOST`                                 | `0.0.0.0`                            | Listener address                                                                                |
-| `BG_HTTP_ENABLED`                         | `true`                               | Enable the HTTP listener                                                                        |
-| `BG_HTTP_PORT`                            | `80`                                 | Internal HTTP port                                                                              |
-| `BG_HTTP_PUBLIC_PORT`                     | `80`                                 | Public HTTP port used in redirects and ACME validation                                          |
-| `BG_HTTPS_ENABLED`                        | `true`                               | Enable the HTTPS listener                                                                       |
-| `BG_HTTPS_PORT`                           | `443`                                | Internal HTTPS port                                                                             |
-| `BG_HTTPS_PUBLIC_PORT`                    | `443`                                | Public HTTPS port used in redirects                                                             |
-| `BG_TLS_LISTENER_DRAIN_TIMEOUT_MS`        | `5000`                               | Grace period before the previous HTTPS listener is force-closed after a certificate reload      |
-| `BG_HTTP_PROXY_PROTOCOL`                  | `false`                              | Accept incoming PROXY v1/v2 on the shared HTTP listener from trusted load balancers             |
-| `BG_HTTPS_PROXY_PROTOCOL`                 | `false`                              | Accept incoming PROXY v1/v2 before TLS on the shared HTTPS listener                             |
-| `BG_PROXY_PROTOCOL_TRUSTED_CIDRS`         | empty                                | Load balancer IPs or CIDRs, separated by commas or whitespace. Required when enabled            |
-| `BG_PROXY_PROTOCOL_ALLOW_DIRECT`          | `true`                               | Allow direct connections alongside incoming PROXY traffic on Sites and Streams                  |
-| `BG_HTTP2_ENABLED`                        | `false`                              | (Experimental) Serve HTTP/2 over the same HTTPS port/connection via TLS ALPN. See `docs/TLS.md` |
-| `BG_HTTP3_ENABLED`                        | `false`                              | (Experimental) Add a UDP HTTP/3 listener next to HTTPS. See `docs/TLS.md`                       |
-| `BG_ORIGIN_TIMEOUT_MS`                    | `30000`                              | Longest wait for an origin's response headers, and longest silence while it sends the body      |
-| `BG_CLIENT_TIMEOUT_SECONDS`               | `20`                                 | Longest pause a client may take while sending a body or reading a response                      |
-| `BG_CLIENT_MIN_RATE_BYTES_PER_SECOND`     | `500`                                | Slowest average rate a client may upload or read at before BurrowGate closes the connection     |
-| `DATABASE_URL`                            | `sqlite://./data/burrowgate.db`      | Bun.SQL database URL                                                                            |
-| `BG_ADMIN_USERNAME`                       | `admin`                              | Dashboard username                                                                              |
-| `BG_ADMIN_PASSWORD`                       | generated                            | Dashboard password                                                                              |
-| `BG_ADMIN_ALLOWLIST_RESET`                | unset                                | Username whose allowed IP addresses are cleared at startup. See `docs/ALLOWED_IPS.md`           |
-| `BG_COOKIE_SECURE`                        | `auto`                               | Use secure cookies on HTTPS and ordinary cookies on HTTP                                        |
-| `BG_MASTER_KEY`                           | generated                            | Encrypts certificate and ACME private keys                                                      |
-| `BG_FILE_LOGGING_ENABLED`                 | `false`                              | Store structured application logs in node-local daily text files                                |
-| `BG_LOG_LEVEL`                            | `info`                               | Console and file threshold: error, warn, audit, info, http, debug, verbose, or silly            |
-| `BG_LOG_DIRECTORY`                        | `./data/logs`                        | Directory for daily log files, compressed archives, and node-local logging settings             |
-| `BG_LOG_COMPRESS_AFTER_DAYS`              | `1`                                  | Compress plain-text daily logs after this many calendar days                                    |
-| `BG_LOG_RETENTION_DAYS`                   | `30`                                 | Delete daily logs and compressed archives after this many calendar days                         |
-| `BG_EVENT_RETENTION_DAYS`                 | `7`                                  | Default monitoring retention assigned to new sites and streams                                  |
-| `BG_BANDWIDTH_FLUSH_INTERVAL_MS`          | `10000`                              | Interval for flushing aggregated bandwidth counters to the database                             |
-| `BG_BANDWIDTH_MAX_PENDING_KEYS`           | `50000`                              | Maximum exact in-memory site/IP/minute keys before new IPs use country overflow buckets         |
-| `BG_HTTP_CACHE_MAX_ENTRIES`               | `2048`                               | Maximum static-asset cache entries held by one BurrowGate process                               |
-| `BG_HTTP_CACHE_MAX_BYTES`                 | `268435456`                          | Maximum total in-memory static-asset cache size                                                 |
-| `BG_HTTP_CACHE_MAX_OBJECT_BYTES`          | `33554432`                           | Instance ceiling for one cacheable response body                                                |
-| `BG_BODY_CAPTURE_MAX_BYTES_CEILING`       | `1048576`                            | Instance ceiling for one captured request or response body                                      |
-| `BG_ACCESS_LOGIN_MAX_FAILURE_KEYS`        | `50000`                              | Maximum access-login failure keys retained in memory                                            |
-| `BG_ACCESS_SESSION_ASSERTION_TTL_SECONDS` | `300`                                | Lifetime of short-lived assertions used for cross-site session introspection                    |
-| `BG_MAINTENANCE_INTERVAL_SECONDS`         | `3600`                               | Interval between GeoIP and certificate housekeeping runs                                        |
-| `BG_MAINTENANCE_CLEANUP_INTERVAL_SECONDS` | `60`                                 | Interval between short incremental retention-cleanup runs                                       |
-| `BG_MAINTENANCE_CLEANUP_BATCH_SIZE`       | `250`                                | Maximum rows removed by one cleanup write                                                       |
-| `BG_MAINTENANCE_CLEANUP_PAUSE_MS`         | `25`                                 | Event-loop pause between cleanup writes                                                         |
-| `BG_MAINTENANCE_CLEANUP_TIME_BUDGET_MS`   | `5000`                               | Maximum incremental-cleanup time per maintenance run                                            |
-| `BG_PENDING_CHANGE_POLL_INTERVAL_SECONDS` | `15`                                 | Interval between checks for due scheduled Site/Stream changes                                   |
-| `BG_GEOIP_ENABLED`                        | `true`                               | Enable country-level GeoIP enrichment                                                           |
-| `BG_GEOIP_DATABASE_PATH`                  | `./data/geoip/GeoLite2-Country.mmdb` | Local MaxMind database path                                                                     |
-| `BG_GEOIP_CACHE_ENTRIES`                  | `4096`                               | Maximum GeoIP/ASN reader cache entries                                                          |
-| `BG_GEOIP_RETRY_SECONDS`                  | `30`                                 | Retry interval when a MMDB file is not available yet                                            |
-| `BG_GEOIP_ASN_ENABLED`                    | same as `BG_GEOIP_ENABLED`           | Enable ASN enrichment                                                                           |
-| `BG_GEOIP_ASN_DATABASE_PATH`              | `./data/geoip/GeoLite2-ASN.mmdb`     | Local MaxMind ASN database path                                                                 |
-| `BG_OPENMETRICS_ENABLED`                  | `false`                              | Expose `/_burrowgate/metrics` for Prometheus-compatible scraping                                |
-| `BG_OPENMETRICS_TOKEN`                    | empty                                | Optional bearer token protecting the OpenMetrics endpoint                                       |
-| `BG_UPDATE_CHECK_ENABLED`                 | `true`                               | Check GitHub Releases for a newer version and show a dashboard badge                            |
-| `BG_UPDATE_CHECK_INTERVAL_HOURS`          | `1`                                  | How often to check for a newer version                                                          |
-| `BG_DEFAULT_POW_DIFFICULTY`               | `18`                                 | Default SHA-256 challenge difficulty                                                            |
-| `BG_WEBSOCKET_ENABLED`                    | `true`                               | Enable WebSocket proxying                                                                       |
-| `BG_WEBSOCKET_IDLE_TIMEOUT_SECONDS`       | `120`                                | WebSocket idle timeout from 10 to 960 seconds                                                   |
-| `BG_STREAM_IDLE_TIMEOUT_SECONDS`          | `300`                                | Idle timeout for established TCP streams                                                        |
-| `BG_STREAM_UDP_PEER_IDLE_TIMEOUT_SECONDS` | `60`                                 | Inactivity interval used to close a synthetic UDP peer session                                  |
-| `BG_STREAM_MAX_BUFFERED_BYTES`            | `1048576`                            | Maximum queued TCP data per proxied connection                                                  |
-| `BG_STREAM_MAX_UDP_PEERS`                 | `10000`                              | Maximum tracked UDP peers per configured stream                                                 |
-| `BG_STREAM_MAX_PENDING_EVENTS`            | `100000`                             | Maximum queued Stream lifecycle events during a database outage                                 |
-| `BG_ACME_DIRECTORY_URL`                   | Let's Encrypt production             | ACME directory URL                                                                              |
-| `BG_ACME_EMAIL`                           | empty                                | Default ACME contact email                                                                      |
-| `BG_HA_PORT`                              | `7443`                               | Port the servers of a cluster use to talk to each other (see `docs/HIGH_AVAILABILITY.md`)       |
-| `BG_HA_DISCONNECTED_READY_GRACE_SECONDS`  | `60`                                 | How long a follower stays "ready" behind the load balancer after it lost the leader             |
-| `BG_TUNNEL_PORT`                          | `7844`                               | Port tunnel agents connect to over TCP and UDP (see `docs/TUNNELS.md`)                          |
-| `BG_TUNNEL_POOL_SIZE`                     | `4`                                  | Spare connections each tunnel agent keeps open for the next visitor                             |
-| `BG_TUNNEL_HISTORY_DAYS`                  | `30`                                 | How long tunnel traffic and link history is kept                                                |
-| `BG_SITE_MIGRATION_MAX_BYTES`             | `134217728`                          | Largest encrypted site migration sent or received (see `docs/SITE_MIGRATION.md`)                |
-| `BG_SITE_MIGRATION_MAX_EXPANDED_BYTES`    | `536870912`                          | Largest site migration accepted once decompressed (see `docs/SITE_MIGRATION.md`)                |
+| Variable                                  | Default                              | Description                                                                                                                |
+| ----------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `BG_ENV`                                  | `production`                         | Runtime environment                                                                                                        |
+| `BG_HOST`                                 | `0.0.0.0`                            | Listener address                                                                                                           |
+| `BG_HTTP_ENABLED`                         | `true`                               | Enable the HTTP listener                                                                                                   |
+| `BG_HTTP_PORT`                            | `80`                                 | Internal HTTP port                                                                                                         |
+| `BG_HTTP_PUBLIC_PORT`                     | `80`                                 | Public HTTP port used in redirects and ACME validation                                                                     |
+| `BG_HTTPS_ENABLED`                        | `true`                               | Enable the HTTPS listener                                                                                                  |
+| `BG_HTTPS_PORT`                           | `443`                                | Internal HTTPS port                                                                                                        |
+| `BG_HTTPS_PUBLIC_PORT`                    | `443`                                | Public HTTPS port used in redirects                                                                                        |
+| `BG_TLS_LISTENER_DRAIN_TIMEOUT_MS`        | `5000`                               | Grace period before the previous HTTPS listener is force-closed after a certificate reload                                 |
+| `BG_HTTP_PROXY_PROTOCOL`                  | `false`                              | Accept incoming PROXY v1/v2 on the shared HTTP listener from trusted load balancers                                        |
+| `BG_HTTPS_PROXY_PROTOCOL`                 | `false`                              | Accept incoming PROXY v1/v2 before TLS on the shared HTTPS listener                                                        |
+| `BG_PROXY_PROTOCOL_TRUSTED_CIDRS`         | empty                                | Load balancer IPs or CIDRs, separated by commas or whitespace. Required when enabled                                       |
+| `BG_PROXY_PROTOCOL_ALLOW_DIRECT`          | `true`                               | Allow direct connections alongside incoming PROXY traffic on Sites and Streams                                             |
+| `BG_HTTP2_ENABLED`                        | `false`                              | (Experimental) Serve HTTP/2 over the same HTTPS port/connection via TLS ALPN. See `docs/TLS.md`                            |
+| `BG_HTTP3_ENABLED`                        | `false`                              | (Experimental) Add a UDP HTTP/3 listener next to HTTPS. See `docs/TLS.md`                                                  |
+| `BG_ORIGIN_TIMEOUT_MS`                    | `30000`                              | Longest wait for an origin's response headers, and longest silence while it sends the body                                 |
+| `BG_CLIENT_TIMEOUT_SECONDS`               | `20`                                 | Longest pause a client may take while sending a body or reading a response                                                 |
+| `BG_CLIENT_MIN_RATE_BYTES_PER_SECOND`     | `500`                                | Slowest average rate a client may upload or read at before BurrowGate closes the connection                                |
+| `DATABASE_URL`                            | `sqlite://./data/burrowgate.db`      | Bun.SQL database URL                                                                                                       |
+| `BG_ADMIN_USERNAME`                       | `admin`                              | Dashboard username                                                                                                         |
+| `BG_ADMIN_PASSWORD`                       | generated                            | Dashboard password                                                                                                         |
+| `BG_ADMIN_ALLOWLIST_RESET`                | unset                                | Username whose allowed IP addresses are cleared at startup. See `docs/ALLOWED_IPS.md`                                      |
+| `BG_ADMIN_HOSTS`                          | unset                                | Hostnames the dashboard and its API answer on. Unset means every hostname. See [Dashboard hostnames](#dashboard-hostnames) |
+| `PUID`, `PGID`                            | `1000`                               | Docker image only. User and group ID BurrowGate runs as inside the container. `PUID=0` keeps it running as root            |
+| `BG_COOKIE_SECURE`                        | `auto`                               | Use secure cookies on HTTPS and ordinary cookies on HTTP                                                                   |
+| `BG_MASTER_KEY`                           | generated                            | Encrypts certificate and ACME private keys                                                                                 |
+| `BG_FILE_LOGGING_ENABLED`                 | `false`                              | Store structured application logs in node-local daily text files                                                           |
+| `BG_LOG_LEVEL`                            | `info`                               | Console and file threshold: error, warn, audit, info, http, debug, verbose, or silly                                       |
+| `BG_LOG_DIRECTORY`                        | `./data/logs`                        | Directory for daily log files, compressed archives, and node-local logging settings                                        |
+| `BG_LOG_COMPRESS_AFTER_DAYS`              | `1`                                  | Compress plain-text daily logs after this many calendar days                                                               |
+| `BG_LOG_RETENTION_DAYS`                   | `30`                                 | Delete daily logs and compressed archives after this many calendar days                                                    |
+| `BG_EVENT_RETENTION_DAYS`                 | `7`                                  | Default monitoring retention assigned to new sites and streams                                                             |
+| `BG_BANDWIDTH_FLUSH_INTERVAL_MS`          | `10000`                              | Interval for flushing aggregated bandwidth counters to the database                                                        |
+| `BG_BANDWIDTH_MAX_PENDING_KEYS`           | `50000`                              | Maximum exact in-memory site/IP/minute keys before new IPs use country overflow buckets                                    |
+| `BG_HTTP_CACHE_MAX_ENTRIES`               | `2048`                               | Maximum static-asset cache entries held by one BurrowGate process                                                          |
+| `BG_HTTP_CACHE_MAX_BYTES`                 | `268435456`                          | Maximum total in-memory static-asset cache size                                                                            |
+| `BG_HTTP_CACHE_MAX_OBJECT_BYTES`          | `33554432`                           | Instance ceiling for one cacheable response body                                                                           |
+| `BG_BODY_CAPTURE_MAX_BYTES_CEILING`       | `1048576`                            | Instance ceiling for one captured request or response body                                                                 |
+| `BG_ACCESS_LOGIN_MAX_FAILURE_KEYS`        | `50000`                              | Maximum access-login failure keys retained in memory                                                                       |
+| `BG_ACCESS_SESSION_ASSERTION_TTL_SECONDS` | `300`                                | Lifetime of short-lived assertions used for cross-site session introspection                                               |
+| `BG_MAINTENANCE_INTERVAL_SECONDS`         | `3600`                               | Interval between GeoIP and certificate housekeeping runs                                                                   |
+| `BG_MAINTENANCE_CLEANUP_INTERVAL_SECONDS` | `60`                                 | Interval between short incremental retention-cleanup runs                                                                  |
+| `BG_MAINTENANCE_CLEANUP_BATCH_SIZE`       | `250`                                | Maximum rows removed by one cleanup write                                                                                  |
+| `BG_MAINTENANCE_CLEANUP_PAUSE_MS`         | `25`                                 | Event-loop pause between cleanup writes                                                                                    |
+| `BG_MAINTENANCE_CLEANUP_TIME_BUDGET_MS`   | `5000`                               | Maximum incremental-cleanup time per maintenance run                                                                       |
+| `BG_PENDING_CHANGE_POLL_INTERVAL_SECONDS` | `15`                                 | Interval between checks for due scheduled Site/Stream changes                                                              |
+| `BG_GEOIP_ENABLED`                        | `true`                               | Enable country-level GeoIP enrichment                                                                                      |
+| `BG_GEOIP_DATABASE_PATH`                  | `./data/geoip/GeoLite2-Country.mmdb` | Local MaxMind database path                                                                                                |
+| `BG_GEOIP_CACHE_ENTRIES`                  | `4096`                               | Maximum GeoIP/ASN reader cache entries                                                                                     |
+| `BG_GEOIP_RETRY_SECONDS`                  | `30`                                 | Retry interval when a MMDB file is not available yet                                                                       |
+| `BG_GEOIP_ASN_ENABLED`                    | same as `BG_GEOIP_ENABLED`           | Enable ASN enrichment                                                                                                      |
+| `BG_GEOIP_ASN_DATABASE_PATH`              | `./data/geoip/GeoLite2-ASN.mmdb`     | Local MaxMind ASN database path                                                                                            |
+| `BG_OPENMETRICS_ENABLED`                  | `false`                              | Expose `/_burrowgate/metrics` for Prometheus-compatible scraping                                                           |
+| `BG_OPENMETRICS_TOKEN`                    | empty                                | Optional bearer token protecting the OpenMetrics endpoint                                                                  |
+| `BG_UPDATE_CHECK_ENABLED`                 | `true`                               | Check GitHub Releases for a newer version and show a dashboard badge                                                       |
+| `BG_UPDATE_CHECK_INTERVAL_HOURS`          | `1`                                  | How often to check for a newer version                                                                                     |
+| `BG_DEFAULT_POW_DIFFICULTY`               | `18`                                 | Default SHA-256 challenge difficulty                                                                                       |
+| `BG_WEBSOCKET_ENABLED`                    | `true`                               | Enable WebSocket proxying                                                                                                  |
+| `BG_WEBSOCKET_IDLE_TIMEOUT_SECONDS`       | `120`                                | WebSocket idle timeout from 10 to 960 seconds                                                                              |
+| `BG_STREAM_IDLE_TIMEOUT_SECONDS`          | `300`                                | Idle timeout for established TCP streams                                                                                   |
+| `BG_STREAM_UDP_PEER_IDLE_TIMEOUT_SECONDS` | `60`                                 | Inactivity interval used to close a synthetic UDP peer session                                                             |
+| `BG_STREAM_MAX_BUFFERED_BYTES`            | `1048576`                            | Maximum queued TCP data per proxied connection                                                                             |
+| `BG_STREAM_MAX_UDP_PEERS`                 | `10000`                              | Maximum tracked UDP peers per configured stream                                                                            |
+| `BG_STREAM_MAX_PENDING_EVENTS`            | `100000`                             | Maximum queued Stream lifecycle events during a database outage                                                            |
+| `BG_ACME_DIRECTORY_URL`                   | Let's Encrypt production             | ACME directory URL                                                                                                         |
+| `BG_ACME_EMAIL`                           | empty                                | Default ACME contact email                                                                                                 |
+| `BG_HA_PORT`                              | `7443`                               | Port the servers of a cluster use to talk to each other (see `docs/HIGH_AVAILABILITY.md`)                                  |
+| `BG_HA_DISCONNECTED_READY_GRACE_SECONDS`  | `60`                                 | How long a follower stays "ready" behind the load balancer after it lost the leader                                        |
+| `BG_TUNNEL_PORT`                          | `7844`                               | Port tunnel agents connect to over TCP and UDP (see `docs/TUNNELS.md`)                                                     |
+| `BG_TUNNEL_POOL_SIZE`                     | `4`                                  | Spare connections each tunnel agent keeps open for the next visitor                                                        |
+| `BG_TUNNEL_HISTORY_DAYS`                  | `30`                                 | How long tunnel traffic and link history is kept                                                                           |
+| `BG_SITE_MIGRATION_MAX_BYTES`             | `134217728`                          | Largest encrypted site migration sent or received (see `docs/SITE_MIGRATION.md`)                                           |
+| `BG_SITE_MIGRATION_MAX_EXPANDED_BYTES`    | `536870912`                          | Largest site migration accepted once decompressed (see `docs/SITE_MIGRATION.md`)                                           |
 
 See [`.env.example`](.env.example) for every available setting.
+
+### Dashboard hostnames
+
+By default the dashboard at `/_burrowgate/admin` and its API answer on every hostname that reaches BurrowGate, including the hostnames of protected sites. Set `BG_ADMIN_HOSTS` to limit them to the hostnames you choose:
+
+```env
+BG_ADMIN_HOSTS=gateway.example.com,10.0.0.5
+```
+
+Separate several hostnames with commas or spaces. A port is not part of the match, so `gateway.example.com` also covers `gateway.example.com:8443`. Every other hostname answers `404` for the dashboard, its API and the monitoring API. Sign-in pages, challenges and the health check of protected sites are not affected.
+
+Use a hostname that no site manager can point somewhere else. Only an administrator can give a listed hostname to a site, or give a site the hostname of another site on a different port. BurrowGate refuses to start when an entry is not a plain hostname. In a cluster, set the same value on every server. Check the value before you restart, because a wrong hostname hides the dashboard until the variable is corrected.
 
 ### Database URLs
 
@@ -665,7 +685,7 @@ See [`docs/STATIC_SITES.md`](docs/STATIC_SITES.md).
 
 Each protected site can require a BurrowGate user login after the browser challenge. Users are global identities and can be linked to multiple sites without copying password hashes. Passwords are Argon2id-hashed, login attempts are rate limited, and password changes or disabling a user revoke their authenticated sessions.
 
-Proxy authentication uses the existing HTTP-only BurrowGate session, so an application's `Authorization: Basic` or `Authorization: Bearer` header remains available to the origin. An optional setting sends the authenticated username in client-spoof-resistant, HMAC-signed identity headers and browser-readable signed cookies. Passwords are never forwarded.
+Proxy authentication uses the existing HTTP-only BurrowGate session, so an application's `Authorization: Basic` or `Authorization: Bearer` header remains available to the origin. A BurrowGate API token of an access-list user is the one exception. It is removed before the request reaches the origin. An optional setting sends the authenticated username in client-spoof-resistant, HMAC-signed identity headers and browser-readable signed cookies. Passwords are never forwarded.
 
 See [`docs/ACCESS_LISTS.md`](docs/ACCESS_LISTS.md), [`docs/TWO_FACTOR_AUTH.md`](docs/TWO_FACTOR_AUTH.md), [`docs/ALLOWED_IPS.md`](docs/ALLOWED_IPS.md), and the separate frontend/API flow in [`docs/CROSS_SITE_AUTH.md`](docs/CROSS_SITE_AUTH.md).
 
@@ -743,7 +763,7 @@ See [`docs/STREAMS.md`](docs/STREAMS.md).
 
 ## WebSocket Proxying
 
-WebSocket upgrades pass through the same site, route, IP, rate-limit, and session checks as normal HTTP requests.
+WebSocket upgrades pass through the same site, route, IP, bot, CrowdSec, network privacy, rate-limit, and session checks as normal HTTP requests.
 
 Protocol mapping is automatic:
 

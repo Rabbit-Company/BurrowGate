@@ -9,6 +9,16 @@ import { recordEvent } from "./event-service.ts";
 import { resolveRequestId, siteErrorResponse } from "./error-response-service.ts";
 import { banIpForProtectionMatch, formatBanExpiry } from "./ip-rule-service.ts";
 import { resolveNetworkDecision } from "./route-ip-rule-service.ts";
+import { botIsBlocked, identifyBot } from "./bot-service.ts";
+import {
+	blockedNetworkPrivacyCategory,
+	identifyNetworkPrivacy,
+	networkPrivacyBlockIsBypassed,
+	networkPrivacyCategoryLabel,
+	resolvedNetworkPrivacyPolicy,
+} from "./network-privacy-service.ts";
+import { crowdSecEventDetail, crowdSecReason, evaluateCrowdSec, resolvedCrowdSecPolicy, type CrowdSecEventDetail } from "./crowdsec-policy-service.ts";
+import { requestLimitViolation } from "./http-policy-service.ts";
 import { upstreamHeaders, upstreamUrl, type OriginAccessStatus } from "./proxy-service.ts";
 import { resolveRoutePolicy } from "./route-policy-service.ts";
 import { applyRouteRateLimit } from "./rate-limit-service.ts";
@@ -463,6 +473,7 @@ export async function handleWebSocketUpgrade(
 	const ip = await clientIpForUpgrade(request, server, site.ip_extraction_preset ?? "direct");
 	const url = incomingUrl;
 	const requestId = resolveRequestId(request);
+	const bot = identifyBot(request, ip);
 	const eventBase: {
 		siteId: string;
 		ip: string;
@@ -470,6 +481,14 @@ export async function handleWebSocketUpgrade(
 		path: string;
 		requestId: string;
 		countryCode?: string | null;
+		asn?: number | null;
+		asnOrg?: string | null;
+		botId?: string | null;
+		botName?: string | null;
+		botCategory?: string | null;
+		botVerified?: boolean | null;
+		networkPrivacy?: string[] | null;
+		crowdsec?: CrowdSecEventDetail | null;
 		protectionStatus?: ManagedProtectionStatus | null;
 		protectionRuleId?: string | null;
 		protectionCategory?: string | null;
@@ -483,6 +502,7 @@ export async function handleWebSocketUpgrade(
 		method: request.method,
 		path: url.pathname + url.search,
 		requestId,
+		...(bot ? { botId: bot.id, botName: bot.name, botCategory: bot.category, botVerified: bot.verified } : {}),
 	};
 
 	if (!config.websocket.enabled) {
@@ -534,6 +554,11 @@ export async function handleWebSocketUpgrade(
 	const route = await resolveRoutePolicy(site, request.method, url.pathname);
 	const ipRule = await resolveNetworkDecision(site, route.policy, ip);
 	eventBase.countryCode = ipRule.countryCode;
+	eventBase.asn = ipRule.asn;
+	eventBase.asnOrg = ipRule.asnOrg;
+	const networkPrivacyPolicy = resolvedNetworkPrivacyPolicy(site, route.policy);
+	const networkPrivacy = identifyNetworkPrivacy(ip, ipRule.asn, networkPrivacyPolicy);
+	if (networkPrivacy) eventBase.networkPrivacy = networkPrivacy.categories;
 	if (ipRule.action === "block") {
 		await recordEvent({ ...eventBase, sessionId: null, status: 403, decision: "blocked", latencyMs: Math.round(performance.now() - started) });
 		const retryAfterSeconds = ipRule.expiresAt ? Math.max(1, Math.ceil((ipRule.expiresAt - Date.now()) / 1_000)) : null;
@@ -587,6 +612,66 @@ export async function handleWebSocketUpgrade(
 			reason: route.policy?.name ? `WebSocket access is denied by route policy ${route.policy.name}.` : "WebSocket access is disabled for this site.",
 		});
 	}
+	const privacyBlock = blockedNetworkPrivacyCategory(networkPrivacy, networkPrivacyPolicy);
+	if (privacyBlock && !networkPrivacyBlockIsBypassed(ipRule.source, ipRule.action)) {
+		await recordEvent({ ...eventBase, sessionId: null, status: 403, decision: "privacy-blocked", latencyMs: Math.round(performance.now() - started) });
+		return siteErrorResponse(
+			site,
+			request,
+			{
+				status: 403,
+				code: "network_privacy_blocked",
+				error: "Network category blocked by BurrowGate",
+				clientIp: ip,
+				routePolicy: route.policy?.name,
+				reason: `This request was classified as ${networkPrivacyCategoryLabel(privacyBlock)} and blocked by network privacy policy.`,
+			},
+			{ "x-burrowgate-error-code": "network_privacy_blocked" },
+		);
+	}
+
+	const crowdSec = evaluateCrowdSec(ip, ipRule.countryCode, ipRule.asn, resolvedCrowdSecPolicy(site, route.policy), ipRule.source, ipRule.action);
+	if (crowdSec.decision) eventBase.crowdsec = crowdSecEventDetail(crowdSec);
+	if (crowdSec.enforcement === "block" && crowdSec.decision) {
+		await recordEvent({ ...eventBase, sessionId: null, status: 403, decision: "crowdsec-blocked", latencyMs: Math.round(performance.now() - started) });
+		const retryAfterSeconds = crowdSec.decision.expiresAt ? Math.max(1, Math.ceil((crowdSec.decision.expiresAt - Date.now()) / 1_000)) : null;
+		const baseReason = crowdSecReason(crowdSec.decision);
+		return siteErrorResponse(
+			site,
+			request,
+			{
+				status: 403,
+				code: "crowdsec_blocked",
+				error: "Access blocked by BurrowGate",
+				clientIp: ip,
+				routePolicy: route.policy?.name,
+				reason: crowdSec.decision.expiresAt ? `${baseReason} This decision expires at ${formatBanExpiry(crowdSec.decision.expiresAt)}.` : baseReason,
+				...(retryAfterSeconds !== null ? { retryAfterSeconds } : {}),
+			},
+			{
+				"x-burrowgate-error-code": "crowdsec_blocked",
+				...(retryAfterSeconds !== null ? { "retry-after": String(retryAfterSeconds) } : {}),
+			},
+		);
+	}
+
+	if (botIsBlocked(bot, site, route.policy)) {
+		await recordEvent({ ...eventBase, sessionId: null, status: 403, decision: "bot-blocked", latencyMs: Math.round(performance.now() - started) });
+		return siteErrorResponse(
+			site,
+			request,
+			{
+				status: 403,
+				code: "bot_blocked",
+				error: "Automated crawler blocked by BurrowGate",
+				clientIp: ip,
+				routePolicy: route.policy?.name,
+				reason: `${bot?.name ?? "This bot"} is blocked by bot policy.`,
+			},
+			{ "x-burrowgate-error-code": "bot_blocked" },
+		);
+	}
+
 	if (route.accessMode === "block") {
 		await recordEvent({ ...eventBase, sessionId: null, status: 403, decision: "route-blocked", latencyMs: Math.round(performance.now() - started) });
 		return siteErrorResponse(site, request, {
@@ -596,6 +681,24 @@ export async function handleWebSocketUpgrade(
 			clientIp: ip,
 			routePolicy: route.policy?.name,
 			reason: route.policy?.name ? `Blocked by route policy ${route.policy.name}.` : "This WebSocket route is not available.",
+		});
+	}
+	const limitViolation = requestLimitViolation(request, route.http.limits, route.http.blockedMultipartFields);
+	if (limitViolation) {
+		await recordEvent({
+			...eventBase,
+			sessionId: null,
+			status: limitViolation.status,
+			decision: "request-limited",
+			latencyMs: Math.round(performance.now() - started),
+		});
+		return siteErrorResponse(site, request, {
+			status: limitViolation.status,
+			code: limitViolation.code,
+			error: "Request limit exceeded",
+			clientIp: ip,
+			routePolicy: route.policy?.name,
+			reason: limitViolation.message,
 		});
 	}
 	const protection = await inspectManagedRequest(request, route.http.protection);
@@ -637,15 +740,23 @@ export async function handleWebSocketUpgrade(
 	const accessSettings = await accessSettingsForSite(site.id);
 	const accessAuthenticationEnabled = accessSettings.enabled === 1;
 
+	const crowdSecChallenge = crowdSec.enforcement === "challenge";
 	const needsSession =
 		accessAuthenticationEnabled ||
 		route.accessMode === "challenge" ||
 		ipRule.action === "challenge" ||
+		crowdSecChallenge ||
 		route.policy?.rate_limit_key_mode === "session-or-ip" ||
 		site.load_balancing_affinity !== 0;
 	const candidateSession = needsSession ? await findAccessSession(request, site, ip) : null;
 
-	const effectiveAccess = ipRule.action === "allow" ? "bypass" : ipRule.action === "challenge" ? "challenge" : route.accessMode;
+	const effectiveAccess = crowdSecChallenge
+		? "challenge"
+		: ipRule.action === "allow"
+			? "bypass"
+			: ipRule.action === "challenge"
+				? "challenge"
+				: route.accessMode;
 	const session = effectiveAccess === "challenge" || accessAuthenticationEnabled ? candidateSession : null;
 	if ((effectiveAccess === "challenge" || accessAuthenticationEnabled) && !session) {
 		const flow = await createFlow(site, url.pathname + url.search, ip, await userAgentHash(request), route.challengePolicy);

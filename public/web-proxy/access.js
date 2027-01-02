@@ -14,6 +14,9 @@ let accessSso = {
 	clientSecretConfigured: false,
 	scopes: "openid email profile",
 	buttonLabel: "Single sign-on",
+	autoProvision: true,
+	allowedEmailDomains: [],
+	allowedGroups: [],
 };
 
 function renderAccessImportUsers() {
@@ -68,6 +71,15 @@ export function renderAccessList() {
 					: "";
 			const tokenBadge = user.apiTokenEnabled ? '<span class="badge ok">API token active</span>' : "";
 			const allowlistBadge = user.allowedIps?.length ? '<span class="badge info">IP allowlist</span>' : "";
+			if (user.managed === false) {
+				return `<div class="route-policy-item ${user.enabled ? "" : "disabled"}" data-access-user-row="${escapeHtml(user.id)}">
+    <div class="route-policy-main access-user-fields">
+      <div class="site-list-title"><strong>${escapeHtml(user.username)}</strong><span class="badge ${user.enabled ? "ok" : "warn"}">${user.enabled ? "enabled" : "disabled"}</span>${user.siteCount > 1 ? `<span class="badge info">${formatNumber(user.siteCount)} sites</span>` : ""}${totpBadge}${webauthnBadge}${tokenBadge}${allowlistBadge}<span class="badge warn">Shared with other sites</span></div>
+      <p class="muted">This user also belongs to sites you do not manage. An administrator can change the account. You can remove it from this site.</p>
+    </div>
+    <div class="site-list-actions"><button class="button danger compact" type="button" data-access-remove="${escapeHtml(user.id)}">Remove</button></div>
+  </div>`;
+			}
 			return `<div class="route-policy-item ${user.enabled ? "" : "disabled"}" data-access-user-row="${escapeHtml(user.id)}">
     <div class="route-policy-main access-user-fields">
       <div class="site-list-title"><strong>${escapeHtml(user.username)}</strong><span class="badge ${user.enabled ? "ok" : "warn"}">${user.enabled ? "enabled" : "disabled"}</span>${user.siteCount > 1 ? `<span class="badge info">${formatNumber(user.siteCount)} sites</span>` : ""}${totpBadge}${webauthnBadge}${tokenBadge}${allowlistBadge}</div>
@@ -86,6 +98,22 @@ export function renderAccessList() {
 		.join("");
 }
 
+function lines(value) {
+	return value
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+}
+
+function updateAccessSsoWarning() {
+	const open =
+		byId("accessSsoEnabled").checked &&
+		byId("accessSsoAutoProvision").checked &&
+		lines(byId("accessSsoDomains").value).length === 0 &&
+		lines(byId("accessSsoGroups").value).length === 0;
+	byId("accessSsoOpenWarning").classList.toggle("hidden", !open);
+}
+
 function renderAccessSso() {
 	byId("accessSsoEnabled").checked = Boolean(accessSso.enabled);
 	byId("accessSsoEnforce").checked = Boolean(accessSso.enforceSso);
@@ -94,6 +122,10 @@ function renderAccessSso() {
 	byId("accessSsoClientSecret").value = "";
 	byId("accessSsoScopes").value = accessSso.scopes || "openid email profile";
 	byId("accessSsoButtonLabel").value = accessSso.buttonLabel || "Single sign-on";
+	byId("accessSsoAutoProvision").checked = accessSso.autoProvision !== false;
+	byId("accessSsoDomains").value = (accessSso.allowedEmailDomains ?? []).join("\n");
+	byId("accessSsoGroups").value = (accessSso.allowedGroups ?? []).join("\n");
+	updateAccessSsoWarning();
 	byId("accessSsoSecretStatus").textContent = accessSso.clientSecretConfigured ? "A client secret is configured." : "No client secret is configured.";
 	const site = store.sites.find((candidate) => candidate.id === store.selectedSiteId);
 	byId("accessSsoRedirectUri").textContent = site ? `https://${site.publicHost}/_burrowgate/access/sso/callback` : "Select a site";
@@ -120,6 +152,9 @@ export async function loadAccessList() {
 			clientSecretConfigured: false,
 			scopes: "openid email profile",
 			buttonLabel: "Single sign-on",
+			autoProvision: true,
+			allowedEmailDomains: [],
+			allowedGroups: [],
 		};
 		renderAccessList();
 		renderAccessSso();
@@ -176,6 +211,9 @@ async function saveAccessSso() {
 				...(secret ? { clientSecret: secret } : {}),
 				scopes: byId("accessSsoScopes").value,
 				buttonLabel: byId("accessSsoButtonLabel").value,
+				autoProvision: byId("accessSsoAutoProvision").checked,
+				allowedEmailDomains: lines(byId("accessSsoDomains").value),
+				allowedGroups: lines(byId("accessSsoGroups").value),
 			}),
 		});
 		renderAccessSso();
@@ -222,6 +260,8 @@ async function importSelectedAccessUsers() {
 
 export function bindAccessActions() {
 	byId("saveAccessSso").addEventListener("click", () => void saveAccessSso());
+	for (const id of ["accessSsoEnabled", "accessSsoAutoProvision"]) byId(id).addEventListener("change", updateAccessSsoWarning);
+	for (const id of ["accessSsoDomains", "accessSsoGroups"]) byId(id).addEventListener("input", updateAccessSsoWarning);
 	byId("accessUserForm").addEventListener("submit", createAccessUser);
 	byId("accessImportSite").addEventListener("change", renderAccessImportUsers);
 	byId("saveAccessSettings").addEventListener(

@@ -24,7 +24,7 @@ import {
 import { beginAccessSsoLogin, completeAccessSsoLogin, handleAccessBackchannelLogout, siteSsoLoginInfo } from "../services/access-sso-service.ts";
 import { createFlow } from "../services/challenge-service.ts";
 import { recordEvent } from "../services/event-service.ts";
-import { clearAccessSessionCookies, findAccessSession, userAgentHash } from "../services/session-service.ts";
+import { clearAccessSessionCookies, findAccessSession, rotateAccessSessionToken, userAgentHash } from "../services/session-service.ts";
 import { resolveSiteForHost } from "../services/site-service.ts";
 import { enrollmentUri, generateSecret, qrSvg, verifyCode as verifyTotpCode } from "../services/totp-service.ts";
 import { Logger } from "../logger.ts";
@@ -96,8 +96,11 @@ async function issueAccessSession(
 	ssoSid: string | null = null,
 ): Promise<string[]> {
 	await repository.authenticateSession(session.id, site.id, user.id, Date.now(), ssoSid);
+	const rotated = await rotateAccessSessionToken(ctx.req, site, session);
 	const settings = await accessSettingsForSite(site.id);
-	return settings.send_username_to_upstream === 1 ? await accessIdentitySetCookies(ctx.req, site, session, user.username) : clearAccessIdentityCookies(ctx.req);
+	const identity =
+		settings.send_username_to_upstream === 1 ? await accessIdentitySetCookies(ctx.req, site, session, user.username) : clearAccessIdentityCookies(ctx.req);
+	return [...rotated, ...identity];
 }
 
 export function registerAccessRoutes(app: Web<any>): void {
@@ -234,7 +237,10 @@ export function registerAccessRoutes(app: Web<any>): void {
 				latencyMs: Math.round(performance.now() - started),
 			});
 			const target = mode === "enroll" ? "/_burrowgate/access/login/enroll" : "/_burrowgate/access/login/verify";
-			return Response.redirect(new URL(`${target}?return=${encodeURIComponent(returnPath)}`, ctx.req.url).href, 302);
+			return appendSetCookies(
+				Response.redirect(new URL(`${target}?return=${encodeURIComponent(returnPath)}`, ctx.req.url).href, 302),
+				await rotateAccessSessionToken(ctx.req, site, session),
+			);
 		}
 		const cookies = await issueAccessSession(ctx, site, session, result.user);
 		await recordEvent({
@@ -606,12 +612,15 @@ export function registerAccessRoutes(app: Web<any>): void {
 				latencyMs: Math.round(performance.now() - started),
 			});
 			const hasWebauthn = mode === "verify" && (await repository.accessWebauthnCredentialsForUserAndSite(result.user.id, site.id)).length > 0;
-			return jsonResponse({
-				authenticated: false,
-				totpRequired: true,
-				mode,
-				methods: { totp: mode === "verify" ? result.user.totp_secret_encrypted !== null : false, webauthn: hasWebauthn },
-			});
+			return appendSetCookies(
+				jsonResponse({
+					authenticated: false,
+					totpRequired: true,
+					mode,
+					methods: { totp: mode === "verify" ? result.user.totp_secret_encrypted !== null : false, webauthn: hasWebauthn },
+				}),
+				await rotateAccessSessionToken(ctx.req, site, session),
+			);
 		}
 		const cookies = await issueAccessSession(ctx, site, session, result.user);
 		await recordEvent({

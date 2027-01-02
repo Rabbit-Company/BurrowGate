@@ -23,6 +23,13 @@ header names (comma or whitespace separated, e.g. `x-api-key, x-internal-token`)
 can be redacted the same way. A route's redaction settings are blank by
 default, which inherits the site's.
 
+BurrowGate's own credentials are redacted whatever these settings say. That
+covers `X-Burrow-Token`, `X-BurrowGate-Session-Assertion`, an `Authorization`
+value that carries a BurrowGate token, and BurrowGate's session cookies inside
+`Cookie` and `Set-Cookie`. The other cookies in the same header stay visible
+when cookie redaction is off. A `Bearer` value of exactly 43 URL-safe
+characters has the shape of an older user API token and is redacted as well.
+
 ## Expiration
 
 An optional expiration date/time can be set alongside the redaction settings,

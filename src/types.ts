@@ -419,6 +419,7 @@ export interface AccessUserRecord {
 	api_token_hash: string | null;
 	api_token_created_at: number | null;
 	sso_subject: string | null;
+	sso_issuer: string | null;
 	auth_source: AuthSource;
 	allowed_ips: string | null;
 }
@@ -432,6 +433,9 @@ export interface SiteSsoSettingsRecord {
 	client_secret_encrypted: string | null;
 	scopes: string;
 	button_label: string;
+	auto_provision: number;
+	allowed_email_domains: string | null;
+	allowed_groups: string | null;
 	created_at: number;
 	updated_at: number;
 }

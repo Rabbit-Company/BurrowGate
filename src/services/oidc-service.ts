@@ -14,6 +14,7 @@ export interface VerifiedOidcIdentity {
 	emailVerified: boolean;
 	name: string | null;
 	sid: string | null;
+	groups: string[];
 }
 
 export interface BackchannelLogoutIdentity {
@@ -103,6 +104,7 @@ function verifiedIdentity(identity: OidcIdentity): VerifiedOidcIdentity {
 		emailVerified: identity.emailVerified,
 		name: identity.name,
 		sid: identity.sessionId,
+		groups: identity.groups,
 	};
 }
 

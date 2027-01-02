@@ -566,14 +566,14 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
           <label class="check-row"><input id="accessEnabled" type="checkbox"><span><strong>Require user authentication</strong><small class="muted">At least one active user must be assigned. Existing sessions without a user will be sent to sign in.</small></span></label>
           <label class="check-row"><input id="accessSendUsername" type="checkbox"><span><strong>Send authenticated username to upstream</strong><small class="muted">Adds signed identity headers and browser-readable <code>bg_authenticated_user</code> / <code>bg_identity_signature</code> cookies. Passwords are never forwarded.</small></span></label>
           <p class="notice muted">Application <code>Authorization</code> headers remain available to the origin. Use HTTPS whenever user authentication is enabled.</p>
-          <p class="notice muted">A user's API token authenticates automated requests directly, bypassing the sign-in form, password, and two-factor code. Send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+          <p class="notice muted">A user's API token authenticates automated requests directly, bypassing the sign-in form, password, and two-factor code. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. BurrowGate removes it before the request reaches the origin.</p>
 		  <div class="section-heading"><div><h3>Cross-site session verification</h3><p class="muted">Let a separate backend introspect short-lived session assertions with a server-only token.</p></div></div>
 		  <div class="row"><span id="accessVerificationTokenStatus" class="badge">No verification token</span><button id="generateAccessVerificationToken" class="button secondary compact" type="button">Generate token</button><button id="revokeAccessVerificationToken" class="button danger compact hidden" type="button">Revoke token</button></div>
 		  <p class="notice muted">The token is shown once. Store it only on the backend and configure the SDK with this frontend site's ID.</p>
         </div>
       </article>
       <article class="card">
-        <div class="pad section-heading"><div><h2>Single sign-on</h2><p class="muted">Let this site's users sign in through an external identity provider instead of a local password. New accounts are provisioned and assigned to this site automatically.</p></div><button id="saveAccessSso" class="button" type="button">Save</button></div>
+        <div class="pad section-heading"><div><h2>Single sign-on</h2><p class="muted">Let this site's users sign in through an external identity provider instead of a local password.</p></div><button id="saveAccessSso" class="button" type="button">Save</button></div>
         <div class="pad pad-topless grid">
           <label class="check-row"><input id="accessSsoEnabled" type="checkbox"><span><strong>Enable single sign-on</strong><small class="muted">Adds a "Sign in with SSO" option to this site's sign-in page.</small></span></label>
           <label class="check-row"><input id="accessSsoEnforce" type="checkbox"><span><strong>Require single sign-on</strong><small class="muted">Hides the password form by default behind a "Use a local account instead" link.</small></span></label>
@@ -584,6 +584,12 @@ ${dateRangeBar("Applies to every chart, statistic and table on this page. Drag a
             <label><span>Scopes</span><input id="accessSsoScopes" class="input" value="openid email profile"></label>
             <label><span>Button label</span><input id="accessSsoButtonLabel" class="input" value="Single sign-on"></label>
           </div>
+          <label class="check-row" data-help-inline><input id="accessSsoAutoProvision" type="checkbox" checked><span><strong>Create accounts automatically</strong><small class="muted">Anyone the provider lets through gets an account on this site, unless a filter below says otherwise. Someone who already has an account on another site must be added here first. Turn this off to let in only users you added yourself.</small></span></label>
+          <div class="site-form-grid">
+            <label data-help-inline><span>Allowed email domains</span><textarea id="accessSsoDomains" class="input" rows="3" placeholder="example.com"></textarea><small class="muted">One per line. Empty allows every domain. The provider must confirm the address is verified.</small></label>
+            <label data-help-inline><span>Allowed groups</span><textarea id="accessSsoGroups" class="input" rows="3" placeholder="staff"></textarea><small class="muted">One per line. Empty allows every group. The provider must send a groups claim.</small></label>
+          </div>
+          <p id="accessSsoOpenWarning" class="notice warn hidden">Every account the provider accepts can sign in to this site. With a public provider such as Google that is anyone with an account there. Add a domain or group, or turn off automatic accounts.</p>
           <p class="notice muted">Redirect URI to register at the identity provider: <code id="accessSsoRedirectUri"></code></p>
           <p class="notice muted">Back-channel logout URI (keeps sessions in sync when the provider's session ends): <code id="accessSsoBackchannelUri"></code></p>
         </div>
